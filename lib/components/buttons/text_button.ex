@@ -121,13 +121,12 @@ defmodule ScenicWidgets.TextButton do
         #   |> Scenic.Graph.modify(:background, &Scenic.Primitives.update_opts(&1, fill: scene.assigns.theme.active))
           |> Scenic.Graph.modify(:background, &Scenic.Primitives.update_opts(&1, fill: :green))
   
-          new_scene =
-          scene
-          |> assign(graph: new_graph)
-          # |> assign(frame: args.frame)
-          # |> assign(theme: theme)
-          |> assign(state: %{mode: :inactive})
-          |> push_graph(new_graph)
+          new_scene = scene
+            |> assign(graph: new_graph)
+            # |> assign(frame: args.frame)
+            # |> assign(theme: theme)
+            |> assign(state: %{mode: :inactive})
+            |> push_graph(new_graph)
   
           {:noreply, new_scene}
         end
