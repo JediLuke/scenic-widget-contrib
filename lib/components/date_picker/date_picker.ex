@@ -19,6 +19,14 @@ defmodule ScenicWidgets.DatePicker do
   Sends to parent:
   - `{:date_selected, id, %Date{}}` - When a date is selected
   - `{:date_cleared, id}` - When the date is cleared
+
+  ## Input while open
+
+  An open calendar captures the cursor and the keyboard, as a dropdown should:
+  a click on a day never also reaches whatever is drawn underneath it, and a
+  click outside only closes the calendar. Escape closes it and goes no
+  further. Any other key closes it and is then delivered as if the calendar
+  had not been there, so typing carries on.
   """
 
   use Scenic.Component, has_children: false
@@ -54,6 +62,10 @@ defmodule ScenicWidgets.DatePicker do
 
   @day_names ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
 
+  # Pressing a modifier on its own must not close an open calendar.
+  @modifier_keys ~w(key_leftshift key_rightshift key_leftctrl key_rightctrl
+                    key_leftalt key_rightalt key_capslock)a
+
   # ============================================================
   # Component Callbacks
   # ============================================================
@@ -86,7 +98,7 @@ defmodule ScenicWidgets.DatePicker do
       placeholder: placeholder,
       open: false,
       hover: nil,  # :button, :prev, :next, :clear, or {:day, date}
-      display_month: selected || Date.utc_today() |> Date.beginning_of_month()
+      display_month: Date.beginning_of_month(selected || Date.utc_today())
     }
 
     graph = render(state)
@@ -110,7 +122,7 @@ defmodule ScenicWidgets.DatePicker do
     if new_selected != state.selected do
       new_state = %{state |
         selected: new_selected,
-        display_month: new_selected || state.display_month
+        display_month: if(new_selected, do: Date.beginning_of_month(new_selected), else: state.display_month)
       }
       graph = render(new_state)
       {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
@@ -126,6 +138,7 @@ defmodule ScenicWidgets.DatePicker do
     cond do
       # Click on main button - toggle dropdown
       not state.open and in_button?(x, y, state) ->
+        :ok = capture_input(scene, [:cursor_button, :cursor_pos, :key])
         new_state = %{state | open: true}
         graph = render(new_state)
         {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
@@ -152,7 +165,24 @@ defmodule ScenicWidgets.DatePicker do
     end
   end
 
+  def handle_input({:key, {key, 1, _mods}} = input, _context, %{assigns: %{state: %{open: true}}} = scene)
+      when key not in @modifier_keys do
+    scene = close(scene, scene.assigns.state)
+
+    # Escape stops here. Anything else is passed on now that the capture is
+    # released, so it reaches whoever would have had it.
+    if key != :key_esc, do: Scenic.ViewPort.Input.send(scene.viewport, input)
+
+    {:noreply, scene}
+  end
+
   def handle_input(_input, _context, scene), do: {:noreply, scene}
+
+  defp close(scene, state) do
+    :ok = release_input(scene)
+    new_state = %{state | open: false}
+    scene |> assign(state: new_state) |> push_graph(render(new_state))
+  end
 
   # ============================================================
   # Click Handling
@@ -168,20 +198,18 @@ defmodule ScenicWidgets.DatePicker do
     cond do
       # Click outside dropdown - close it
       local_x < 0 or local_x > @dropdown_width or local_y < 0 or local_y > @dropdown_height ->
-        new_state = %{state | open: false}
-        graph = render(new_state)
-        {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
+        {:noreply, close(scene, state)}
 
       # Previous month button
       local_x >= 10 and local_x <= 35 and local_y >= 8 and local_y <= 28 ->
-        new_month = Date.add(state.display_month, -30) |> Date.beginning_of_month()
+        new_month = state.display_month |> Date.beginning_of_month() |> Date.add(-1) |> Date.beginning_of_month()
         new_state = %{state | display_month: new_month}
         graph = render(new_state)
         {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
 
       # Next month button
       local_x >= @dropdown_width - 35 and local_x <= @dropdown_width - 10 and local_y >= 8 and local_y <= 28 ->
-        new_month = Date.add(state.display_month, 32) |> Date.beginning_of_month()
+        new_month = state.display_month |> Date.end_of_month() |> Date.add(1)
         new_state = %{state | display_month: new_month}
         graph = render(new_state)
         {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
@@ -189,10 +217,9 @@ defmodule ScenicWidgets.DatePicker do
       # Clear button (if date selected)
       state.selected != nil and local_x >= @dropdown_width - 60 and local_x <= @dropdown_width - 10 and
         local_y >= @dropdown_height - 30 and local_y <= @dropdown_height - 8 ->
-        new_state = %{state | selected: nil, open: false}
-        graph = render(new_state)
+        scene = close(scene, %{state | selected: nil})
         send_parent_event(scene, {:date_cleared, state.id})
-        {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
+        {:noreply, scene}
 
       # Day cell click
       local_y >= @header_height + 20 and local_y < @dropdown_height - 35 ->
@@ -200,10 +227,9 @@ defmodule ScenicWidgets.DatePicker do
           nil ->
             {:noreply, scene}
           date ->
-            new_state = %{state | selected: date, open: false, display_month: Date.beginning_of_month(date)}
-            graph = render(new_state)
+            scene = close(scene, %{state | selected: date, display_month: Date.beginning_of_month(date)})
             send_parent_event(scene, {:date_selected, state.id, date})
-            {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
+            {:noreply, scene}
         end
 
       true ->
