@@ -125,16 +125,27 @@ defmodule ScenicWidgets.DatePicker do
     # Called when parent pushes new data - update selected date without recreating
     state = scene.assigns.state
     new_selected = Map.get(data, :selected)
+    today = Map.get(data, :today, state.today)
 
-    if new_selected != state.selected do
-      new_state = %{state |
-        selected: new_selected,
-        display_month: if(new_selected, do: Date.beginning_of_month(new_selected), else: state.display_month)
-      }
-      graph = render(new_state)
-      {:noreply, scene |> assign(state: new_state) |> push_graph(graph)}
-    else
-      {:noreply, scene}
+    cond do
+      # A cleared selection shows today's month, not the one last browsed to:
+      # a host that reuses one picker across records would otherwise open the
+      # next record's calendar months away from today.
+      new_selected != state.selected ->
+        new_state = %{state |
+          selected: new_selected,
+          today: today,
+          display_month: Date.beginning_of_month(new_selected || today(%{today: today}))
+        }
+        {:noreply, scene |> assign(state: new_state) |> push_graph(render(new_state))}
+
+      # A new today alone moves the highlight, never the month being browsed.
+      today != state.today ->
+        new_state = %{state | today: today}
+        {:noreply, scene |> assign(state: new_state) |> push_graph(render(new_state))}
+
+      true ->
+        {:noreply, scene}
     end
   end
 
@@ -187,7 +198,10 @@ defmodule ScenicWidgets.DatePicker do
 
   defp close(scene, state) do
     :ok = release_input(scene)
-    new_state = %{state | open: false}
+    # Browsing is forgotten on close, so the next open shows the selection's
+    # month, or today's: not the month left on screen last time.
+    month = Date.beginning_of_month(state.selected || today(state))
+    new_state = %{state | open: false, display_month: month}
     scene |> assign(state: new_state) |> push_graph(render(new_state))
   end
 
