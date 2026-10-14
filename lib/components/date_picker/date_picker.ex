@@ -89,6 +89,10 @@ defmodule ScenicWidgets.DatePicker do
     end
     selected = Map.get(data, :selected)
     placeholder = Map.get(data, :placeholder, "Select date")
+    # The host's "today": a Date, or a 0-arity function asked at each render
+    # so an open picker rolls over at midnight. UTC is wrong for every user
+    # east or west of Greenwich for part of each day.
+    today = Map.get(data, :today, &Date.utc_today/0)
 
     state = %{
       id: data.id,
@@ -98,7 +102,8 @@ defmodule ScenicWidgets.DatePicker do
       placeholder: placeholder,
       open: false,
       hover: nil,  # :button, :prev, :next, :clear, or {:day, date}
-      display_month: Date.beginning_of_month(selected || Date.utc_today())
+      today: today,
+      display_month: Date.beginning_of_month(selected || today(%{today: today}))
     }
 
     graph = render(state)
@@ -349,10 +354,14 @@ defmodule ScenicWidgets.DatePicker do
     )
   end
 
+  defp today(%{today: %Date{} = date}), do: date
+  defp today(%{today: fun}) when is_function(fun, 0), do: fun.()
+  defp today(_state), do: Date.utc_today()
+
   defp maybe_render_dropdown(graph, %{open: false}), do: graph
   defp maybe_render_dropdown(graph, state) do
     dropdown_y = state.height + 2
-    today = Date.utc_today()
+    today = today(state)
     month_name = Calendar.strftime(state.display_month, "%B %Y")
 
     graph
