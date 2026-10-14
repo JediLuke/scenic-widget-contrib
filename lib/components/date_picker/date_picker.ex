@@ -56,9 +56,11 @@ defmodule ScenicWidgets.DatePicker do
 
   # Layout
   @dropdown_width 240
-  @dropdown_height 260
+  # Six week rows end at y=245; the Clear chip gets its own band below them.
+  @dropdown_height 286
   @day_cell_size 30
   @header_height 35
+  @grid_bottom @header_height + 20 + 6 * (@day_cell_size + 2)
 
   @day_names ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
 
@@ -227,7 +229,7 @@ defmodule ScenicWidgets.DatePicker do
         {:noreply, scene}
 
       # Day cell click
-      local_y >= @header_height + 20 and local_y < @dropdown_height - 35 ->
+      local_y >= @header_height + 20 and local_y < @grid_bottom ->
         case get_day_at_position(local_x, local_y, state) do
           nil ->
             {:noreply, scene}
@@ -290,7 +292,7 @@ defmodule ScenicWidgets.DatePicker do
           state.selected != nil and local_x >= @dropdown_width - 60 and local_y >= @dropdown_height - 30 ->
             :clear
 
-          local_y >= @header_height + 20 and local_y < @dropdown_height - 35 ->
+          local_y >= @header_height + 20 and local_y < @grid_bottom ->
             case get_day_at_position(local_x, local_y, state) do
               nil -> nil
               date -> {:day, date}
