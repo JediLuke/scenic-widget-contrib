@@ -684,6 +684,18 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:noop, state}
   end
 
+  # Move the caret to an absolute position, as a store-backed field already
+  # can. A host that rewrites the text (`put/2` always leaves the caret at
+  # the end) uses this to put the caret back where the edit happened. Clamped
+  # to the text; clears the selection; no event, since the text is unchanged.
+  def process_action(%State{lines: lines} = state, {:set_cursor, {line, col}})
+      when is_integer(line) and is_integer(col) do
+    line = line |> min(length(lines)) |> max(1)
+    col = col |> max(1) |> min(String.length(Enum.at(lines, line - 1) || "") + 1)
+
+    {:noop, %{state | cursor: {line, col}, selection: nil} |> State.ensure_cursor_visible()}
+  end
+
   def process_action(state, _action) do
     {:noop, state}
   end
