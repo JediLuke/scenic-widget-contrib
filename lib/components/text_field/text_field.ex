@@ -236,16 +236,7 @@ defmodule ScenicWidgets.TextField do
     # Render initial graph
     graph = Renderer.initial_render(Graph.build(), state)
 
-    # Start cursor blink timer (only if editable)
-    {:ok, timer} =
-      if state.editable do
-        :timer.send_interval(state.cursor_blink_rate, :blink)
-      else
-        {:ok, nil}
-      end
-
-    # Update state with timer reference
-    state = %{state | cursor_timer: timer}
+    state = %{state | cursor_timer: start_blink_timer(scene, state)}
 
     # An optional second store: token spans for the document being shown.
     # Retained values arrive on subscribe like any other source.
@@ -281,6 +272,24 @@ defmodule ScenicWidgets.TextField do
     # request_input (called above) is sufficient for normal TextField operation.
 
     {:ok, scene}
+  end
+
+  @doc false
+  # The cursor-blink timer for an init (nil when the field is read-only).
+  # TextField has no handle_update/3, so when a host hands it changed params
+  # Scenic re-runs init/3 in this same process, with the live scene: stop
+  # the timer the last init started, or every re-init adds one, they toggle
+  # the caret against each other, and none of them ever stops.
+  def start_blink_timer(scene, %State{} = state) do
+    case scene.assigns do
+      %{state: %State{cursor_timer: old}} when old != nil -> :timer.cancel(old)
+      _ -> :ok
+    end
+
+    if state.editable do
+      {:ok, timer} = :timer.send_interval(state.cursor_blink_rate, :blink)
+      timer
+    end
   end
 
   # ===== INPUT HANDLING (Phase 2) =====
