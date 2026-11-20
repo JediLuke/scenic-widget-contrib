@@ -902,7 +902,29 @@ defmodule ScenicWidgets.TextField.State do
 
     # Calculate DISPLAY row from Y coordinate
     display_line = max(1, div(max(trunc(content_y), 0), line_height) + 1)
+    row_count = ScenicWidgets.TextField.Renderer.display_row_count(state)
 
+    cond do
+      # A single-line field has one row however tall its box: a press in the
+      # lower half of a box taller than the font is still on that row, and
+      # used to read row 2 as "" and land at column 1.
+      state.mode == :single_line ->
+        cursor_on_display_row(state, 1, content_x)
+
+      # Below the last row of a multi-line box (the empty part of a box much
+      # taller than its text): the caret goes to the end of the text, as in
+      # any text box, so typing appends. It used to land at column 1 of the
+      # last row and splice the typing in front of it.
+      display_line > row_count ->
+        last_line = max(length(state.lines), 1)
+        {last_line, String.length(Enum.at(state.lines, last_line - 1, "")) + 1}
+
+      true ->
+        cursor_on_display_row(state, display_line, content_x)
+    end
+  end
+
+  defp cursor_on_display_row(state, display_line, content_x) do
     # X is measured against the row that was actually clicked, which under word
     # wrap is a segment of a source line rather than the whole of it. Measuring
     # against the source line from its first character put every click on the
