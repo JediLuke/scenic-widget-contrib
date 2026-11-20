@@ -328,6 +328,24 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:event, {:clipboard_paste_requested, state.id}, state}
   end
 
+  # Ctrl+Z and Ctrl+Shift+Z - Undo and redo. A direct-mode field kept its
+  # undo stack but bound neither key, so a host had to route both to it as
+  # `{:action, :undo}` / `{:action, :redo}`, and one that did not had no undo
+  # (TodoMe T-75). Only with `undo_keys: true` (see State), so a host that
+  # routes the chord itself does not undo twice. A host that must keep the
+  # key (a confirm on screen) takes the field's focus, as for every other key.
+  def process_input(
+        %State{focused: true, undo_keys: true} = state,
+        {:key, {:key_z, 1, [:ctrl]}}
+      ) do
+    process_action(state, :undo)
+  end
+
+  def process_input(%State{focused: true, undo_keys: true} = state, {:key, {:key_z, 1, mods}})
+      when mods in [[:ctrl, :shift], [:shift, :ctrl]] do
+    process_action(state, :redo)
+  end
+
   # Ctrl+S - Save (emit event for parent to handle)
   def process_input(%State{focused: true} = state, @ctrl_s) do
     {:event, {:save_requested, state.id, State.get_text(state)}, state}
@@ -652,6 +670,14 @@ defmodule ScenicWidgets.TextField.Reducer do
       {:noop, state} ->
         {:noop, state}
     end
+  end
+
+  # Forget every undo and redo step. A host whose field outlives one piece of
+  # work (a dialog reused for the next draft) sends this when the next one
+  # starts, so Ctrl+Z cannot bring back the text of the one before (TodoMe
+  # T-75, old B-160). The text, caret and selection stay as they are.
+  def process_action(state, :clear_history) do
+    {:noop, %{state | undo_stack: [], redo_stack: []}}
   end
 
   def process_action(%State{} = state, {:toggle_fold, line}) when is_integer(line) do

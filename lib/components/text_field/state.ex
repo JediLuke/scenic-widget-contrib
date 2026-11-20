@@ -190,7 +190,8 @@ defmodule ScenicWidgets.TextField.State do
     # List of {lines, cursor} snapshots (most recent first)
     :redo_stack,
     # Maximum undo stack size (default 100)
-    :undo_max_size
+    :undo_max_size,
+    :undo_keys
   ]
 
   @type t :: %__MODULE__{}
@@ -363,7 +364,13 @@ defmodule ScenicWidgets.TextField.State do
       # Undo/Redo state
       undo_stack: [],
       redo_stack: [],
-      undo_max_size: Map.get(data, :undo_max_size, 100)
+      undo_max_size: Map.get(data, :undo_max_size, 100),
+      # `undo_keys: true` has a direct-mode field answer Ctrl+Z and
+      # Ctrl+Shift+Z itself. Off by default: a host that already routes the
+      # chord (the search bar sends it to the document; others send the field
+      # `{:action, :undo}`) would otherwise undo twice. A store-backed field
+      # binds the keys either way.
+      undo_keys: Map.get(data, :undo_keys, false)
     }
     # If first_visible_line is provided, adjust scroll to show that line at the top
     |> maybe_restore_scroll_position(data, content_frame)
