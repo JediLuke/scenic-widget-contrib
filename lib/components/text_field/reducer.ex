@@ -476,6 +476,29 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # ===== CLICK TO FOCUS =====
 
+  # A text drag (direct mode): the press anchored it in handle_click_focus/2;
+  # while the button is held the pointer extends the selection from that
+  # anchor, and the release ends it. Every requested input reaches the field
+  # (request_input is not positional), so the release arrives wherever it is.
+  def process_input(%State{text_drag: true} = state, {:cursor_button, {:btn_left, 0, _, _pos}}) do
+    {:noop, %{state | text_drag: nil, text_drag_start: nil}}
+  end
+
+  def process_input(
+        %State{text_drag: true, text_drag_start: anchor} = state,
+        {:cursor_pos, pos}
+      )
+      when anchor != nil do
+    head = State.click_to_cursor(state, pos)
+
+    if head == state.cursor do
+      {:noop, state}
+    else
+      selection = if head == anchor, do: nil, else: {anchor, head}
+      {:noop, State.ensure_cursor_visible(%{state | cursor: head, selection: selection})}
+    end
+  end
+
   # Click on scrollbar - start drag (check before focus handling)
   def process_input(%State{} = state, {:cursor_button, {:btn_left, 1, _, pos}}) do
     case State.scrollbar_hit_test(state, pos) do
@@ -509,15 +532,21 @@ defmodule ScenicWidgets.TextField.Reducer do
     inside = State.point_inside?(state, pos)
     # Only allow focus if editable - read-only TextFields should not gain focus
     if inside and state.editable do
-      # Click to focus AND position cursor at click location
+      # Click to focus AND position cursor at click location. The press also
+      # anchors a drag, so a drag that starts on an unfocused field selects.
       {line, col} = State.click_to_cursor(state, pos)
+      now = System.monotonic_time(:millisecond)
 
       new_state = %{
         state
         | focused: true,
-          focus_time: System.monotonic_time(:millisecond),
+          focus_time: now,
           cursor: {line, col},
-          selection: nil
+          selection: nil,
+          text_drag: true,
+          text_drag_start: {line, col},
+          last_click_time: now,
+          last_click_pos: {line, col}
       }
 
       {:event, {:focus_gained, state.id}, new_state}
@@ -528,9 +557,48 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   defp handle_click_focus(%State{focused: true} = state, pos) do
     if State.point_inside?(state, pos) do
-      # Click inside while focused - move cursor to click position
+      # Click inside while focused - move cursor to click position, and anchor
+      # a drag there; a second press on the same column within the
+      # double-click time selects the word under it instead (TodoMe T-19).
       {line, col} = State.click_to_cursor(state, pos)
-      new_state = %{state | cursor: {line, col}, selection: nil}
+      now = System.monotonic_time(:millisecond)
+
+      double_click? =
+        case {state.last_click_time, state.last_click_pos} do
+          {last_time, {^line, ^col}} when is_integer(last_time) ->
+            now - last_time < @double_click_ms
+
+          _ ->
+            false
+        end
+
+      word = if double_click?, do: State.word_boundaries_at(state, {line, col})
+
+      new_state =
+        case word do
+          {start_col, end_col} ->
+            %{
+              state
+              | cursor: {line, end_col},
+                selection: {{line, start_col}, {line, end_col}},
+                text_drag: nil,
+                text_drag_start: nil,
+                last_click_time: nil,
+                last_click_pos: nil
+            }
+
+          nil ->
+            %{
+              state
+              | cursor: {line, col},
+                selection: nil,
+                text_drag: true,
+                text_drag_start: {line, col},
+                last_click_time: now,
+                last_click_pos: {line, col}
+            }
+        end
+
       {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
     else
       {:event, {:focus_lost, state.id}, %{state | focused: false}}
