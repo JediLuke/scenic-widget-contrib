@@ -253,6 +253,20 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  # Shift+Home / Shift+End select to the start / end of the caret's line,
+  # extending a selection already there, as Shift+Left/Right do. The plain
+  # clauses below match an unmodified key only, so without these a shifted
+  # Home or End fell through every clause and selected nothing (TodoMe T-72).
+  def process_input(%State{focused: true} = state, {:key, {:key_home, key_state, [:shift]}})
+      when key_state > 0 do
+    {:noop, move_cursor_with_selection(state, :line_start)}
+  end
+
+  def process_input(%State{focused: true} = state, {:key, {:key_end, key_state, [:shift]}})
+      when key_state > 0 do
+    {:noop, move_cursor_with_selection(state, :line_end)}
+  end
+
   # Home/End keys
   def process_input(%State{focused: true} = state, @home_key) do
     {:noop, state |> move_cursor(:line_start) |> clear_selection()}
