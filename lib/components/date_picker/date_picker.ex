@@ -27,6 +27,18 @@ defmodule ScenicWidgets.DatePicker do
   click outside only closes the calendar. Escape closes it and goes no
   further. Any other key closes it and is then delivered as if the calendar
   had not been there, so typing carries on.
+
+  ## Input while closed
+
+  A closed picker opens only on a press that the hit test gives to its
+  button, so anything drawn over it (a modal's scrim, a field above it)
+  keeps the press. It requests the cursor's position only, for hover.
+
+  ## Closing from the host
+
+  `put_child(scene, id, :close)` closes an open calendar and releases its
+  capture, as a press outside would; on a closed picker it does nothing. A
+  host sends it when something modal opens over the picker.
   """
 
   use Scenic.Component, has_children: false
@@ -115,7 +127,9 @@ defmodule ScenicWidgets.DatePicker do
       |> assign(state: state)
       |> push_graph(graph)
 
-    request_input(scene, [:cursor_button, :cursor_pos])
+    # The press comes from the button's own `input:` (the hit test); asking
+    # for every press as well would open it through anything drawn over it.
+    request_input(scene, [:cursor_pos])
 
     {:ok, scene}
   end
@@ -195,6 +209,12 @@ defmodule ScenicWidgets.DatePicker do
   end
 
   def handle_input(_input, _context, scene), do: {:noreply, scene}
+
+  @impl Scenic.Scene
+  def handle_put(:close, %{assigns: %{state: %{open: true} = state}} = scene),
+    do: {:noreply, close(scene, state)}
+
+  def handle_put(_value, scene), do: {:noreply, scene}
 
   defp close(scene, state) do
     :ok = release_input(scene)
@@ -356,6 +376,13 @@ defmodule ScenicWidgets.DatePicker do
     |> rrect({state.width, state.height, 4},
       fill: bg,
       stroke: {1, border}
+    )
+    # The hit target: square-cornered, so a press on the button's corner
+    # (where a rounded rect's own test says "outside") still opens it.
+    |> rect({state.width, state.height},
+      fill: :clear,
+      id: :date_picker_button,
+      input: [:cursor_button]
     )
     |> text(display_text,
       translate: {10, state.height / 2 + 5},
