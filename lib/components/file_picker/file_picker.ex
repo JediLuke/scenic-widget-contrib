@@ -78,11 +78,15 @@ defmodule ScenicWidgets.FilePicker do
 
     # Request input for keyboard navigation
     # In save mode, also request codepoint for typing filename
+    # Clicks arrive through the backdrop's own `input: [:cursor_button]`
+    # (ModalShell.overlay covers the whole frame). Requesting :cursor_button
+    # as well delivered every press twice, so one click on a row was a
+    # double-click: it opened the file, even from Save As (QA B-065).
     input_types =
       if state.mode == :save do
-        [:cursor_scroll, :cursor_button]
+        [:cursor_scroll]
       else
-        [:key, :cursor_scroll, :cursor_button]
+        [:key, :cursor_scroll]
       end
 
     request_input(scene, input_types)
@@ -182,6 +186,15 @@ defmodule ScenicWidgets.FilePicker do
 
   def handle_event({:escape_pressed, :filename_input}, _from, scene) do
     handle_reducer_result(scene, {:action, :cancel})
+  end
+
+  # The name box blurs on any click outside it, and in save mode it is the
+  # picker's only keyboard target (the picker requests no :key). Left
+  # blurred, a click in the list killed the keyboard: typing, Enter and
+  # Escape all did nothing until the box was clicked (QA B-117).
+  def handle_event({:focus_lost, :filename_input}, _from, scene) do
+    Scenic.Scene.put_child(scene, :filename_input, :focus)
+    {:noreply, scene}
   end
 
   def handle_event(_event, _from, scene) do

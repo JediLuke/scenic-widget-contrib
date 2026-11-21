@@ -14,6 +14,7 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   alias ScenicWidgets.TextField.State
   alias Widgex.Scroll.ScrollController
+  alias Widgex.Scroll.ScrollState
   use ScenicWidgets.ScenicEventsDefinitions
   use Widgex.Scrollable
 
@@ -216,21 +217,28 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # Arrow keys with Shift - text selection
   # key_state > 0 matches both press (1) and repeat (2) for key-hold functionality
+  # With Ctrl they step a word, by the boundaries Ctrl+Backspace / Ctrl+Delete
+  # use, which are the document's: Ctrl was ignored and the keys moved one
+  # character (QA B-173).
   def process_input(%State{focused: true} = state, {:key, {:key_left, key_state, mods}})
       when key_state > 0 do
+    direction = if :ctrl in mods, do: :word_left, else: :left
+
     if :shift in mods do
-      {:noop, move_cursor_with_selection(state, :left)}
+      {:noop, move_cursor_with_selection(state, direction)}
     else
-      {:noop, move_cursor(state, :left) |> clear_selection()}
+      {:noop, move_cursor(state, direction) |> clear_selection()}
     end
   end
 
   def process_input(%State{focused: true} = state, {:key, {:key_right, key_state, mods}})
       when key_state > 0 do
+    direction = if :ctrl in mods, do: :word_right, else: :right
+
     if :shift in mods do
-      {:noop, move_cursor_with_selection(state, :right)}
+      {:noop, move_cursor_with_selection(state, direction)}
     else
-      {:noop, move_cursor(state, :right) |> clear_selection()}
+      {:noop, move_cursor(state, direction) |> clear_selection()}
     end
   end
 
@@ -253,6 +261,21 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  # Ctrl+Home / Ctrl+End go to the start / end of the text (with Shift,
+  # selecting there), as in the document. They matched no clause, so in a
+  # one-line field (find, replace, Save As, rename) they did nothing (QA B-192).
+  def process_input(%State{focused: true} = state, {:key, {key, key_state, mods}})
+      when key in [:key_home, :key_end] and key_state > 0 and
+             mods in [[:ctrl], [:ctrl, :shift], [:shift, :ctrl]] do
+    direction = if key == :key_home, do: :text_start, else: :text_end
+
+    if :shift in mods do
+      {:noop, move_cursor_with_selection(state, direction)}
+    else
+      {:noop, move_cursor(state, direction) |> clear_selection()}
+    end
+  end
+
   # Home/End keys
   def process_input(%State{focused: true} = state, @home_key) do
     {:noop, state |> move_cursor(:line_start) |> clear_selection()}
@@ -260,6 +283,17 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   def process_input(%State{focused: true} = state, @end_key) do
     {:noop, state |> move_cursor(:line_end) |> clear_selection()}
+  end
+
+  # Shift+Home / Shift+End select to the line's start or end, as in the
+  # document: a find query or a file name is most often taken whole that way
+  # (QA B-172). They matched no clause, so the keys did nothing at all.
+  def process_input(%State{focused: true} = state, {:key, {:key_home, 1, [:shift]}}) do
+    {:noop, move_cursor_with_selection(state, :line_start)}
+  end
+
+  def process_input(%State{focused: true} = state, {:key, {:key_end, 1, [:shift]}}) do
+    {:noop, move_cursor_with_selection(state, :line_end)}
   end
 
   # Escape - lose focus and notify parent of escape (distinct from click-outside focus_lost)
@@ -460,11 +494,30 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:noop, %{state | scroll: new_scroll}}
   end
 
+  # ===== TEXT DRAG (direct mode) =====
+
+  # A press in the field starts a drag; moving the pointer selects from the
+  # press to it, as in the document (QA B-118: one-line fields had no drag).
+  def process_input(%State{text_drag: true} = state, {:cursor_button, {:btn_left, 0, _, _pos}}) do
+    {:noop, %{state | text_drag: nil, text_drag_start: nil}}
+  end
+
+  def process_input(
+        %State{text_drag: true, text_drag_start: start_pos} = state,
+        {:cursor_pos, coords}
+      )
+      when start_pos != nil do
+    case State.click_to_cursor(state, coords) do
+      ^start_pos -> {:noop, %{state | cursor: start_pos, selection: nil}}
+      pos -> {:noop, %{state | cursor: pos, selection: {start_pos, pos}}}
+    end
+  end
+
   # ===== CLICK TO FOCUS =====
 
   # Click on scrollbar - start drag (check before focus handling)
   def process_input(%State{} = state, {:cursor_button, {:btn_left, 1, _, pos}}) do
-    case State.scrollbar_hit_test(state, pos) do
+    case State.scrollbar_hit_test(state, pos) || State.scrollbar_track_hit_test(state, pos) do
       :x ->
         # Start horizontal scrollbar drag
         {:noop,
@@ -485,6 +538,10 @@ defmodule ScenicWidgets.TextField.Reducer do
              scrollbar_drag_offset: state.scroll.offset_y
          }}
 
+      {axis, side} ->
+        # The track, off the thumb: page towards the click (QA B-227)
+        {:noop, page_towards(state, axis, side)}
+
       nil ->
         # Not on scrollbar - handle focus
         handle_click_focus(state, pos)
@@ -498,12 +555,19 @@ defmodule ScenicWidgets.TextField.Reducer do
       # Click to focus AND position cursor at click location
       {line, col} = State.click_to_cursor(state, pos)
 
+      now = System.monotonic_time(:millisecond)
+
       new_state = %{
         state
         | focused: true,
-          focus_time: System.monotonic_time(:millisecond),
+          focus_time: now,
           cursor: {line, col},
-          selection: nil
+          selection: nil,
+          last_click_time: now,
+          last_click_pos: {line, col},
+          last_click_count: 1,
+          text_drag: true,
+          text_drag_start: {line, col}
       }
 
       {:event, {:focus_gained, state.id}, new_state}
@@ -515,12 +579,70 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp handle_click_focus(%State{focused: true} = state, pos) do
     if State.point_inside?(state, pos) do
       # Click inside while focused - move cursor to click position
-      {line, col} = State.click_to_cursor(state, pos)
-      new_state = %{state | cursor: {line, col}, selection: nil}
+      new_state = click_select(state, State.click_to_cursor(state, pos))
       {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
     else
       {:event, {:focus_lost, state.id}, %{state | focused: false}}
     end
+  end
+
+  # Clicks in a row on one spot: 2 select the word, 3 the line, as in the
+  # document. One-line fields (find bar, Save As name) only ever placed the
+  # caret, so a double-clicked word could not be typed over (QA B-118).
+  defp click_select(state, {line, _col} = click_pos) do
+    now = System.monotonic_time(:millisecond)
+
+    count =
+      case {state.last_click_time, state.last_click_pos} do
+        {last_time, ^click_pos}
+        when is_integer(last_time) and now - last_time < @double_click_ms ->
+          state.last_click_count + 1
+
+        _ ->
+          1
+      end
+
+    clicked = %{state | last_click_time: now, last_click_pos: click_pos, last_click_count: count}
+
+    case {count, State.word_boundaries_at(state, click_pos)} do
+      {2, {start_col, end_col}} ->
+        %{
+          clicked
+          | selection: {{line, start_col}, {line, end_col}},
+            cursor: {line, end_col},
+            text_drag: nil,
+            text_drag_start: nil
+        }
+
+      {count, _} when count >= 3 ->
+        line_end = {line, String.length(State.get_line(state, line)) + 1}
+
+        %{
+          clicked
+          | selection: {{line, 1}, line_end},
+            cursor: line_end,
+            text_drag: nil,
+            text_drag_start: nil
+        }
+
+      _ ->
+        %{
+          clicked
+          | cursor: click_pos,
+            selection: nil,
+            text_drag: true,
+            text_drag_start: click_pos
+        }
+    end
+  end
+
+  # The first line at or after `line` that is drawn, skipping the lines a
+  # fold hides.
+  defp next_drawn_line(%State{folds: folds} = state, line) do
+    if folds != nil and MapSet.size(folds) > 0 and line <= State.line_count(state) and
+         ScenicWidgets.TextField.Folding.hiding_header(state.lines, folds, line) != nil,
+       do: next_drawn_line(state, line + 1),
+       else: line
   end
 
   # ===== FALLBACK - Unhandled input =====
@@ -571,6 +693,9 @@ defmodule ScenicWidgets.TextField.Reducer do
         {:noop, state}
     end
   end
+
+  # Select everything, so the next character typed replaces it.
+  def process_action(state, :select_all), do: {:noop, select_all(state)}
 
   def process_action(%State{} = state, {:toggle_fold, line}) when is_integer(line) do
     folds = ScenicWidgets.TextField.Folding.toggle(state.lines, state.folds, line)
@@ -752,10 +877,12 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:unindent, tab_width}
   end
 
-  # Tab key - insert tab character
-  def input_to_buffer_action(%State{focused: true}, {:key, {:key_tab, key_state, _mods}})
+  # Tab key - insert tab character. Not with a command modifier held:
+  # Ctrl+Tab and Ctrl+Shift+Tab switch tabs in every tabbed editor, and
+  # typing a tab for them dirtied a clean file.
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_tab, key_state, mods}})
       when key_state > 0 do
-    {:insert, "\t", :at_cursor}
+    if command_modified?(mods), do: nil, else: {:insert, "\t", :at_cursor}
   end
 
   # Backspace, and Ctrl+Backspace for a whole word.
@@ -811,6 +938,26 @@ defmodule ScenicWidgets.TextField.Reducer do
     vertical_buffer_action(state, 1, :down, :shift in mods)
   end
 
+  # Page Up/Down are Up/Down by a screenful, and a screenful is a count of
+  # ROWS: under word wrap a long line is several, a folded block is one. The
+  # host used to page by source lines, which under a fold landed the caret
+  # inside a folded body and under wrap skipped text never shown (QA B-204).
+  def input_to_buffer_action(
+        %State{focused: true} = state,
+        {:key, {:key_pageup, key_state, mods}}
+      )
+      when key_state > 0 do
+    vertical_buffer_action(state, -page_rows(state), :up, :shift in mods)
+  end
+
+  def input_to_buffer_action(
+        %State{focused: true} = state,
+        {:key, {:key_pagedown, key_state, mods}}
+      )
+      when key_state > 0 do
+    vertical_buffer_action(state, page_rows(state), :down, :shift in mods)
+  end
+
   # Home/End keys. With Shift they extend the selection, like every other
   # movement key.
   #
@@ -860,18 +1007,27 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:cut, :selection}
   end
 
-  # Ctrl+V - Paste
-  def input_to_buffer_action(%State{focused: true}, {:key, {:key_v, 1, [:ctrl]}}) do
+  # Ctrl+V - Paste. key_state > 0: a held Ctrl+V keeps pasting (QA B-224).
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_v, key_state, [:ctrl]}})
+      when key_state > 0 do
     {:clipboard_paste}
   end
 
-  # Canonical undo/redo bindings.
-  def input_to_buffer_action(%State{focused: true}, {:key, {:key_z, 1, [:ctrl]}}) do
+  # Canonical undo/redo bindings. key_state > 0: a held Ctrl+Z keeps
+  # undoing, as in Sublime, and a held redo keeps redoing (QA B-224).
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_z, key_state, [:ctrl]}})
+      when key_state > 0 do
     :undo
   end
 
-  def input_to_buffer_action(%State{focused: true}, {:key, {:key_z, 1, mods}})
-      when mods in [[:ctrl, :shift], [:shift, :ctrl]] do
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_z, key_state, mods}})
+      when key_state > 0 and mods in [[:ctrl, :shift], [:shift, :ctrl]] do
+    :redo
+  end
+
+  # Ctrl+Y is Redo as well, as in Sublime on Linux and Windows.
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_y, key_state, [:ctrl]}})
+      when key_state > 0 do
     :redo
   end
 
@@ -901,8 +1057,17 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   # F3 - next search match, for store_backed consumers.
-  def input_to_buffer_action(%State{focused: true}, {:key, {:key_f3, 1, []}}) do
+  # key_state > 0: a held F3 keeps finding (QA B-223).
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_f3, key_state, []}})
+      when key_state > 0 do
     :find_next
+  end
+
+  # Shift+F3 - previous search match, as the find bar's own Shift+F3 does
+  # while it holds the keyboard (QA B-132).
+  def input_to_buffer_action(%State{focused: true}, {:key, {:key_f3, key_state, [:shift]}})
+      when key_state > 0 do
+    :find_prev
   end
 
   # ===== SCROLLBAR DRAG (store_backed mode) =====
@@ -964,8 +1129,9 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   # Mouse click - check for scrollbar hit first, then focus
-  def input_to_buffer_action(%State{} = state, {:cursor_button, {:btn_left, 1, _mods, coords}}) do
-    hit_result = State.scrollbar_hit_test(state, coords)
+  def input_to_buffer_action(%State{} = state, {:cursor_button, {:btn_left, 1, mods, coords}}) do
+    hit_result =
+      State.scrollbar_hit_test(state, coords) || State.scrollbar_track_hit_test(state, coords)
 
     case hit_result do
       :x ->
@@ -988,6 +1154,10 @@ defmodule ScenicWidgets.TextField.Reducer do
              scrollbar_drag_offset: state.scroll.offset_y
          }}
 
+      {axis, side} ->
+        # The track, off the thumb: page towards the click; the caret stays (QA B-227)
+        {:local_update, page_towards(state, axis, side)}
+
       nil ->
         # Not on scrollbar - handle focus, cursor positioning, double-click, and text drag.
         # In :store_backed mode the TextField receives every click in the
@@ -1003,66 +1173,113 @@ defmodule ScenicWidgets.TextField.Reducer do
           click_pos = {line, col}
           now = System.monotonic_time(:millisecond)
 
-          # Check for double-click
-          is_double_click =
+          # Clicks in a row on this spot: 2 selects the word, 3 the line
+          click_count =
             case {state.last_click_time, state.last_click_pos} do
               {last_time, last_pos} when is_integer(last_time) and last_pos == click_pos ->
-                now - last_time < @double_click_ms
+                if now - last_time < @double_click_ms, do: state.last_click_count + 1, else: 1
 
               _ ->
-                false
+                1
             end
 
-          if is_double_click do
-            # Double-click: select word at click position
-            case State.word_boundaries_at(state, click_pos) do
-              {start_col, end_col} ->
-                new_state = %{
-                  state
-                  | focused: true,
-                    text_drag: nil,
-                    text_drag_start: nil,
-                    last_click_time: nil,
-                    last_click_pos: nil
-                }
+          cond do
+            # Shift+click: select from the caret (or the selection's anchor)
+            # to the click, through the contract's {:select_to, pos}. No
+            # drag starts, so the selection keeps its anchor (QA B-069).
+            :shift in mods ->
+              new_state = %{
+                state
+                | focused: true,
+                  text_drag: nil,
+                  text_drag_start: nil,
+                  last_click_time: nil,
+                  last_click_pos: nil,
+                  last_click_count: nil
+              }
 
-                # The range is given END first. A store's cursor sits at the
-                # second position of a range — that is how a drag works, the
-                # cursor following the pointer — so a word given start-to-end
-                # left the cursor after the word, jumping it away from where
-                # the user had just clicked. Given end-to-start the whole word
-                # is still selected (stores normalise a reversed range, as
-                # they must for a right-to-left drag) and the cursor sits at
-                # the word's start, the nearer of its two ends to the click.
-                {:double_click_select, new_state,
-                 {:select_range, {line, end_col}, {line, start_col}}}
+              {:click_move_cursor, new_state, {:select_to, click_pos}}
 
-              nil ->
-                # No word at position - just move cursor (treat as single click)
-                new_state = %{
-                  state
-                  | focused: true,
-                    text_drag: true,
-                    text_drag_start: click_pos,
-                    last_click_time: now,
-                    last_click_pos: click_pos
-                }
+            click_count >= 3 ->
+              # Triple-click: select the whole line with its line break, the
+              # caret at the start of the next line, as Sublime does (QA
+              # B-070). The last line has no break: select to its end. A
+              # folded line's hidden block is part of its drawn row (QA B-356).
+              next = next_drawn_line(state, line + 1)
+              last = State.line_count(state)
 
-                {:click_move_cursor, new_state, {:set_cursor, click_pos}}
-            end
-          else
-            # Single click: focus, start text drag for potential selection, and move cursor
-            new_state = %{
-              state
-              | focused: true,
-                text_drag: true,
-                text_drag_start: click_pos,
-                last_click_time: now,
-                last_click_pos: click_pos
-            }
+              line_end =
+                if next <= last,
+                  do: {next, 1},
+                  else: {last, String.length(State.get_line(state, last)) + 1}
 
-            # Use :set_cursor for absolute positioning (not :move_cursor which is for relative movement)
-            {:click_move_cursor, new_state, {:set_cursor, click_pos}}
+              new_state = %{
+                state
+                | focused: true,
+                  text_drag: nil,
+                  text_drag_start: nil,
+                  last_click_time: nil,
+                  last_click_pos: nil,
+                  last_click_count: nil
+              }
+
+              {:double_click_select, new_state, {:select_range, {line, 1}, line_end}}
+
+            click_count == 2 ->
+              # Double-click: select word at click position. The click is
+              # remembered so that a third one selects the line.
+              case State.word_boundaries_at(state, click_pos) do
+                {start_col, end_col} ->
+                  new_state = %{
+                    state
+                    | focused: true,
+                      text_drag: nil,
+                      text_drag_start: nil,
+                      last_click_time: now,
+                      last_click_pos: click_pos,
+                      last_click_count: 2
+                  }
+
+                  # The range is given END first. A store's cursor sits at the
+                  # second position of a range — that is how a drag works, the
+                  # cursor following the pointer — so a word given start-to-end
+                  # left the cursor after the word, jumping it away from where
+                  # the user had just clicked. Given end-to-start the whole word
+                  # is still selected (stores normalise a reversed range, as
+                  # they must for a right-to-left drag) and the cursor sits at
+                  # the word's start, the nearer of its two ends to the click.
+                  {:double_click_select, new_state,
+                   {:select_range, {line, end_col}, {line, start_col}}}
+
+                nil ->
+                  # No word at position - just move cursor (treat as single click)
+                  new_state = %{
+                    state
+                    | focused: true,
+                      text_drag: true,
+                      text_drag_start: click_pos,
+                      last_click_time: now,
+                      last_click_pos: click_pos,
+                      last_click_count: 2
+                  }
+
+                  {:click_move_cursor, new_state, {:set_cursor, click_pos}}
+              end
+
+            true ->
+              # Single click: focus, start text drag for potential selection, and move cursor
+              new_state = %{
+                state
+                | focused: true,
+                  text_drag: true,
+                  text_drag_start: click_pos,
+                  last_click_time: now,
+                  last_click_pos: click_pos,
+                  last_click_count: 1
+              }
+
+              # Use :set_cursor for absolute positioning (not :move_cursor which is for relative movement)
+              {:click_move_cursor, new_state, {:set_cursor, click_pos}}
           end
         else
           nil
@@ -1090,8 +1307,11 @@ defmodule ScenicWidgets.TextField.Reducer do
 
     # Only update if position changed
     if current_pos != state.cursor do
-      # Send selection action to buffer
-      {:drag_select, %{state | cursor: current_pos}, {:select_range, start_pos, current_pos}}
+      # Follow the selection's end: a pointer held past the view's edge maps
+      # to lines outside it, and the store's echo carries this same cursor,
+      # so it scrolls nothing (QA B-081).
+      moved = State.ensure_cursor_visible(%{state | cursor: current_pos})
+      {:drag_select, moved, {:select_range, start_pos, current_pos}}
     else
       nil
     end
@@ -1138,14 +1358,16 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   defp vertical_buffer_action(state, step, direction, shift?) do
     if display_equals_source?(state) do
-      if shift?, do: {:select_text, direction, 1}, else: {:move_cursor, direction, 1}
+      if shift?,
+        do: {:select_text, direction, abs(step)},
+        else: {:move_cursor, direction, abs(step)}
     else
       alias ScenicWidgets.TextField.Renderer
 
       {row, goal} =
         active_display(state) || Renderer.source_to_display_cursor(state, state.cursor)
 
-      target_row = row + step
+      target_row = display_step_target(state, row, step)
       in_document? = target_row >= 1 and target_row <= Renderer.display_row_count(state)
 
       {cursor, landed_row} =
@@ -1329,7 +1551,14 @@ defmodule ScenicWidgets.TextField.Reducer do
 
     new_lines = List.replace_at(lines, line_num - 1, new_line)
 
-    new_state = %{state | lines: new_lines, cursor: {line_num, col + 1}}
+    # GLFW types an emoji picker's sequence one codepoint at a time; one that
+    # joins the grapheme before it (skin tone, ZWJ, combining accent) adds no
+    # column (QA B-177).
+    new_state = %{
+      state
+      | lines: new_lines,
+        cursor: {line_num, String.length(before <> char) + 1}
+    }
 
     new_state
     |> update_scroll_content_size()
@@ -1498,7 +1727,7 @@ defmodule ScenicWidgets.TextField.Reducer do
     alias ScenicWidgets.TextField.Renderer
 
     {row, goal} = active_display(state) || Renderer.source_to_display_cursor(state, cursor)
-    target_row = row + step
+    target_row = step_over_fold_summary(state, row + step, step)
 
     new_state =
       if target_row >= 1 and target_row <= Renderer.display_row_count(state) do
@@ -1527,11 +1756,70 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp active_display(%State{goal_display_col: {cursor, row_col}, cursor: cursor}), do: row_col
   defp active_display(_state), do: nil
 
+  @doc """
+  Store-backed: a `{:display_move, goal, action}` was forwarded. The widget
+  moves its own cursor to the target at once, so a second Up/Down pressed
+  before the store answers steps on from there instead of re-sending the
+  same absolute position (QA B-184). The target is queued until the store's
+  snapshot confirms it; see `settle_display_moves/2`.
+  """
+  def begin_display_move(%State{} = state, {target, _row_col} = goal) do
+    %{
+      state
+      | cursor: target,
+        goal_display_col: goal,
+        reveal_caret_on_next_snapshot: true,
+        display_moves_in_flight: (state.display_moves_in_flight || []) ++ [target]
+    }
+  end
+
+  @doc """
+  Which cursor a snapshot leaves the widget with, and the targets still
+  unanswered. A snapshot answering an earlier move keeps the cursor on the
+  newest target sent; one whose cursor matches no target means something
+  else moved the caret, and the store wins.
+  """
+  def settle_display_moves(in_flight, cursor) do
+    case Enum.drop_while(in_flight || [], &(&1 != cursor)) do
+      [^cursor | [_ | _] = still_pending] -> {List.last(still_pending), still_pending}
+      _answered_or_unrelated -> {cursor, []}
+    end
+  end
+
+  # A row (Up/Down) refuses to leave the document; a page (Page Up/Down) stops
+  # at its first or last row, as Sublime's does. Either way a fold summary is
+  # stepped over in the direction of travel: it is a row on screen with no
+  # text to put the caret on.
+  defp display_step_target(state, row, step) when abs(step) == 1,
+    do: step_over_fold_summary(state, row + step, step)
+
+  defp display_step_target(state, row, step) do
+    last = ScenicWidgets.TextField.Renderer.display_row_count(state)
+    target = (row + step) |> max(1) |> min(last)
+    dir = if step > 0, do: 1, else: -1
+    stepped = step_over_fold_summary(state, target, dir)
+
+    if stepped >= 1 and stepped <= last,
+      do: stepped,
+      else: step_over_fold_summary(state, target, -dir)
+  end
+
+  # A page is the rows the frame shows.
+  defp page_rows(%State{frame: frame} = state),
+    do: max(1, trunc(frame.size.height / State.line_height(state)))
+
+  # A folded header's "… N lines" row maps back to the header: a move onto it
+  # went nowhere, and passing a fold took two presses of Down (QA B-190).
+  defp step_over_fold_summary(state, target_row, step) do
+    if ScenicWidgets.TextField.Renderer.fold_placeholder_row?(state, target_row),
+      do: target_row + step,
+      else: target_row
+  end
+
   defp display_target(state, target_row, goal) do
     alias ScenicWidgets.TextField.Renderer
 
-    row_text = Renderer.display_row_text(state, target_row)
-    clamped = min(goal, String.length(row_text) + 1)
+    clamped = min(goal, Renderer.display_row_last_col(state, target_row))
     Renderer.display_to_source_cursor(state, {target_row, clamped})
   end
 
@@ -1542,6 +1830,25 @@ defmodule ScenicWidgets.TextField.Reducer do
     do: state.folds == nil or MapSet.size(state.folds) == 0
 
   defp display_equals_source?(_state), do: false
+
+  defp move_cursor(%State{cursor: {line, col}} = state, :word_left) do
+    graphemes = String.graphemes(State.get_line(state, line))
+    State.ensure_cursor_visible(%{state | cursor: {line, word_start(graphemes, col - 1) + 1}})
+  end
+
+  defp move_cursor(%State{cursor: {line, col}} = state, :word_right) do
+    graphemes = String.graphemes(State.get_line(state, line))
+    State.ensure_cursor_visible(%{state | cursor: {line, word_end(graphemes, col - 1) + 1}})
+  end
+
+  defp move_cursor(%State{} = state, :text_start),
+    do: State.ensure_cursor_visible(%{state | cursor: {1, 1}})
+
+  defp move_cursor(%State{lines: lines} = state, :text_end) do
+    last = max(length(lines), 1)
+    end_col = String.length(Enum.at(lines, last - 1, "")) + 1
+    State.ensure_cursor_visible(%{state | cursor: {last, end_col}})
+  end
 
   defp move_cursor(%State{cursor: {line, _col}} = state, :line_start) do
     new_state = %{state | cursor: {line, 1}}
@@ -1776,7 +2083,9 @@ defmodule ScenicWidgets.TextField.Reducer do
   """
   defp insert_text_at_cursor(%State{lines: lines, cursor: {line, col}} = state, text)
        when is_binary(text) do
-    paste_lines = String.split(text, "\n")
+    # A one-line field keeps a pasted newline in its one line, drawn `␊`
+    # (QA B-345): split, the paste became lines drawn over each other.
+    paste_lines = State.text_lines(state.mode, text)
 
     case paste_lines do
       # Single line - simple insertion
@@ -1785,7 +2094,9 @@ defmodule ScenicWidgets.TextField.Reducer do
         {left_text, right_text} = String.split_at(current_line, col - 1)
         updated_line = left_text <> single_line <> right_text
         new_lines = List.replace_at(lines, line - 1, updated_line)
-        final_col = col + String.length(single_line)
+        # A codepoint that joins the grapheme before it (skin tone, ZWJ,
+        # combining accent) adds no column (QA B-177).
+        final_col = String.length(left_text <> single_line) + 1
 
         new_state = %{
           state
@@ -1872,35 +2183,23 @@ defmodule ScenicWidgets.TextField.Reducer do
     %State{lines: lines, scroll: scroll, wrap_mode: wrap_mode} = state
     line_height = State.line_height(state)
 
-    visible_lines =
-      ScenicWidgets.TextField.Folding.projection(lines, state.folds || MapSet.new())
-      |> Enum.flat_map(fn
-        {_line, text, 0} -> [text]
-        {_line, text, count} -> [text, fold_summary_line(text, count, state.tab_width || 2)]
-      end)
-
     # Calculate content dimensions based on wrap mode
-    {content_width, display_line_count} =
+    {content_width, display_line_count, state} =
       case wrap_mode do
         :none ->
           # No wrapping: content width is the widest line, height is line count
-          {max_line_width, _longest_line, _longest_line_chars} =
-            visible_lines
-            |> Enum.with_index()
-            |> Enum.map(fn {line, idx} ->
-              {State.string_width(state, line), idx + 1, String.length(line)}
-            end)
-            |> Enum.max_by(fn {w, _, _} -> w end, fn -> {0, 0, 0} end)
+          visible_lines = visible_source_texts(state, lines)
+          {max_line_width, state} = widest_line_width(state, visible_lines)
 
           # Add padding for cursor at end of line
           content_w = max(scroll.viewport_width, max_line_width + 40)
-          {content_w, length(visible_lines)}
+          {content_w, length(visible_lines), state}
 
         _wrap ->
           # Word/char wrapping: content fits the viewport width; the height is
           # the projected row count. Ask the display cache rather than
           # wrapping the document here and again at render time.
-          {scroll.viewport_width, length(state.display_lines)}
+          {scroll.viewport_width, length(state.display_lines), state}
       end
 
     # Add half line height of bottom padding so last line isn't jammed against frame edge
@@ -1910,9 +2209,72 @@ defmodule ScenicWidgets.TextField.Reducer do
     new_scroll =
       Widgex.Scroll.ScrollState.update_content_size(scroll, content_width, content_height)
 
+    # A row wider than the view brings the horizontal scrollbar over the
+    # frame's foot: leave room for it under the last line too (QA B-307).
+    new_scroll =
+      case State.h_scrollbar_clearance(%{state | scroll: new_scroll}) do
+        0 ->
+          new_scroll
+
+        bar ->
+          Widgex.Scroll.ScrollState.update_content_size(
+            new_scroll,
+            content_width,
+            content_height + bar
+          )
+      end
+
     # Update gutter width if line count changed significantly (different number of digits)
     %{state | scroll: new_scroll}
     |> State.maybe_update_gutter_width()
+  end
+
+  # Nothing folded: every source line is visible. Skip the projection, which
+  # scans the whole document for foldable lines.
+  defp visible_source_texts(%State{} = state, lines) do
+    folds = state.folds || MapSet.new()
+
+    if MapSet.size(folds) == 0 do
+      lines
+    else
+      ScenicWidgets.TextField.Folding.projection(lines, folds)
+      |> Enum.flat_map(fn
+        {_line, text, 0} -> [text]
+        {_line, text, count} -> [text, fold_summary_line(text, count, state.tab_width || 2)]
+      end)
+    end
+  end
+
+  # Measuring a line goes through FontMetrics (options validation, a charlist,
+  # a lookup per codepoint). An edit changes one line, but this runs on every
+  # keystroke; without the memo a 100,000-line file re-measured every line per
+  # key and the pane drew each key a second behind the buffer (QA B-113).
+  # Only new lines are added: rebuilding a 100,000-entry map per key cost
+  # more than the lookups. Lines that edits replaced stay until the memo
+  # holds twice the document's lines, then it starts afresh.
+  defp widest_line_width(%State{} = state, lines) do
+    layout_key = {state.font, state.tab_width}
+    limit = 2 * length(lines) + 1024
+
+    previous =
+      case state.width_memo do
+        {^layout_key, memo} when map_size(memo) <= limit -> memo
+        _ -> %{}
+      end
+
+    {widest, memo} =
+      Enum.reduce(lines, {0, previous}, fn line, {widest, memo} ->
+        case memo do
+          %{^line => width} ->
+            {max(widest, width), memo}
+
+          _ ->
+            width = State.string_width(state, line)
+            {max(widest, width), Map.put(memo, line, width)}
+        end
+      end)
+
+    {widest, %{state | width_memo: {layout_key, memo}}}
   end
 
   defp reconcile_folds(state, new_lines) do
@@ -1930,7 +2292,21 @@ defmodule ScenicWidgets.TextField.Reducer do
         _ -> ""
       end
 
-    leading <> String.duplicate(" ", tab_width) <> "… #{count} lines"
+    leading <>
+      String.duplicate(" ", tab_width) <> "… #{count} #{if count == 1, do: "line", else: "lines"}"
+  end
+
+  # One viewport towards the side of the thumb a track click landed on.
+  defp page_towards(%State{scroll: scroll} = state, :y, side) do
+    delta = if side == :before, do: -scroll.viewport_height, else: scroll.viewport_height
+    new_scroll = ScrollState.clamp(%{scroll | offset_y: scroll.offset_y + delta})
+    State.advance_render_window(%{state | scroll: new_scroll})
+  end
+
+  defp page_towards(%State{scroll: scroll} = state, :x, side) do
+    delta = if side == :before, do: -scroll.viewport_width, else: scroll.viewport_width
+    new_scroll = ScrollState.clamp(%{scroll | offset_x: scroll.offset_x + delta})
+    State.advance_render_window(%{state | scroll: new_scroll})
   end
 
   defp drag_offset(start_offset, pointer_delta, track_length, content_size, viewport_size) do

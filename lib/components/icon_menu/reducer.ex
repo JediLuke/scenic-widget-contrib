@@ -84,7 +84,7 @@ defmodule ScenicWidgets.IconMenu.Reducer do
   end
 
   def process_input(%State{editing: %{}} = state, {:key, {key, 1, _mods}})
-      when key in [:key_enter, :key_kp_enter] do
+      when key in [:key_enter, :key_kpenter] do
     commit_edit(state)
   end
 
@@ -126,6 +126,14 @@ defmodule ScenicWidgets.IconMenu.Reducer do
     scrolled = Dropdown.drag(bounds, start_offset, y - start_y)
     recalculate(%{state | dropdown_scroll: scrolled})
   end
+
+  @doc """
+  The pointer is not on the bar: off it, or on something drawn above it.
+  """
+  def pointer_off_bar(%State{hovered_menu: nil} = state), do: {:noop, state}
+
+  def pointer_off_bar(%State{} = state),
+    do: {:noop, %{state | hovered_menu: nil, hovered_item: nil, hovered_select_option: nil}}
 
   defp do_handle_cursor_pos(%State{} = state, coords) do
     cond do

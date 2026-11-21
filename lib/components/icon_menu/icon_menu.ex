@@ -82,6 +82,17 @@ defmodule ScenicWidgets.IconMenu do
     {:error, "IconMenu requires :frame (Widgex.Frame) and optional :menus list"}
   end
 
+  # While every menu is shut, clicks are HIT-TESTED: the bar's background
+  # carries `input: :cursor_button` (Renderer), so a modal's scrim drawn above
+  # the bar takes a click aimed at an icon behind it. Requested, the click
+  # reached the menu wherever it landed, and a File menu opened under a
+  # pending Delete prompt. Once a dropdown is open the menu hears every click
+  # again (its rows, and a click anywhere else closes it), and the background
+  # drops its input, or a click on the bar would arrive twice. Requests ADD
+  # up: shutting a menu must unrequest `:cursor_button`, or every later click
+  # on the bar arrives twice and opens the menu only to close it again.
+  @shut_inputs [:cursor_pos, :key, :cursor_scroll]
+
   @impl Scenic.Scene
   def init(scene, data, _opts) do
     state = State.new(data)
@@ -99,7 +110,7 @@ defmodule ScenicWidgets.IconMenu do
     # :cursor_scroll, so Scenic hit-tested the wheel against nothing and the
     # menu never heard about it. A menu you cannot scroll is a menu whose last
     # rows do not exist.
-    request_input(scene, [:cursor_pos, :cursor_button, :key, :cursor_scroll])
+    request_input(scene, @shut_inputs)
 
     # Register semantic elements for MCP automation
     register_semantic_elements(scene, state)
@@ -119,9 +130,9 @@ defmodule ScenicWidgets.IconMenu do
   end
 
   @impl Scenic.Scene
-  def handle_input(input, _context, scene) do
+  def handle_input(input, context, scene) do
     state = scene.assigns.state
-    result = Reducer.process_input(state, input)
+    result = reduce(state, input, context)
     {result, scene} = track_tooltip(result, input, scene)
 
     case result do
@@ -280,12 +291,14 @@ defmodule ScenicWidgets.IconMenu do
        do: scene
 
   defp notify_dropdown_state(scene, _old_state, %{active_menu: nil}) do
+    unrequest_input(scene, [:cursor_button])
     release_input(scene, [:key, :codepoint])
     send_parent_event(scene, {:dropdown_closed})
     scene
   end
 
   defp notify_dropdown_state(scene, _old_state, %{active_menu: menu_id} = new_state) do
+    request_input(scene, [:cursor_button])
     capture_input(scene, [:key, :codepoint])
     # Send the dropdown's BOUNDS, not just "a menu is open". A consumer that
     # only knows "open" has to ignore every click while it is set, so a
@@ -321,6 +334,18 @@ defmodule ScenicWidgets.IconMenu do
 
     {:noreply, scene}
   end
+
+  # Pointer moves are requested, so they arrive wherever the pointer is, even
+  # under a modal's scrim, and an icon lit up and drew its tooltip over a
+  # pending close prompt (QA B-219). Scenic names the primitive it hit-tested
+  # only when that primitive is ours: while every menu is shut, anything else
+  # means the bar is not under the pointer. An open menu has no hit area (see
+  # @shut_inputs) and tracks the pointer everywhere.
+  defp reduce(%State{active_menu: nil} = state, {:cursor_pos, _coords}, context)
+       when context != :icon_menu_background,
+       do: Reducer.pointer_off_bar(state)
+
+  defp reduce(state, input, _context), do: Reducer.process_input(state, input)
 
   defp track_tooltip(result, {:cursor_pos, _coords}, scene) do
     state = result_state(result)

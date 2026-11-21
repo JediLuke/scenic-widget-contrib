@@ -168,6 +168,30 @@ defmodule ScenicWidgets.FilePicker.State do
   end
 
   @doc """
+  Select the first item (Home) or the last (End).
+  """
+  def select_first(%__MODULE__{} = state), do: select_index(state, 0)
+
+  def select_last(%__MODULE__{entries: entries} = state),
+    do: select_index(state, length(entries) - 1)
+
+  @doc """
+  Move the selection a page down (PgDn) or up (PgUp): the whole rows the
+  list shows, less one, so the row selected before stays in sight.
+  """
+  def select_page(%__MODULE__{selected_index: idx, scroll: scroll} = state, direction)
+      when direction in [:down, :up] do
+    step = max(1, trunc(scroll.viewport_height / @item_height) - 1)
+    select_index(state, if(direction == :down, do: idx + step, else: idx - step))
+  end
+
+  defp select_index(%__MODULE__{entries: entries} = state, idx) do
+    state
+    |> Map.put(:selected_index, idx |> min(length(entries) - 1) |> max(0))
+    |> ensure_selected_visible()
+  end
+
+  @doc """
   Get the currently selected entry.
   """
   def selected_entry(%__MODULE__{entries: entries, selected_index: idx}) do

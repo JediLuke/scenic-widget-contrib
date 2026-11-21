@@ -442,7 +442,11 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
     Primitives.group(
       graph,
-      fn g -> Enum.reduce(live, g, &render_header_widget(&2, &1, state)) end,
+      fn g ->
+        g
+        |> query_box_end(state)
+        |> then(&Enum.reduce(live, &1, fn w, acc -> render_header_widget(acc, w, state) end))
+      end,
       id: :search_pane_widgets,
       translate: {0, 0}
     )
@@ -519,7 +523,7 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
       w ->
         %{
-          frame: Widgex.Frame.new(%{pin: {0, 0}, size: {w.w, w.h}}),
+          frame: Widgex.Frame.new(%{pin: {0, 0}, size: {text_width(w, state), w.h}}),
           colors: field_colors(theme),
           font: field_font(theme),
           placeholder: placeholder(field)
@@ -553,21 +557,70 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   defp field_data(w, field, %State{theme: theme} = state) do
     %{
       id: field_id(field),
-      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {w.w, w.h}}),
+      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {text_width(w, state), w.h}}),
       initial_text: State.field_value(state, field),
       # A pane opened on a seeded query shows it selected. The seed arrives as
       # part of the pane's own construction, before there is a field to send
       # it to, so it has to be part of how the field starts.
-      initial_selection: if(field == :query and state.query != "", do: :all, else: nil),
+      initial_selection:
+        if(field == :query and state.query != "" and state.seed_selected?, do: :all, else: nil),
+      # The caret at the text's end (the selection's head when seeded): a field
+      # rebuilt when the replace row opens must not put it before the text
+      # the user was extending (QA B-265).
+      initial_cursor: {1, String.length(State.field_value(state, field)) + 1},
       mode: :single_line,
       input_mode: :direct,
       show_line_numbers: false,
       placeholder: placeholder(field),
+      # The query's box goes on round the toggles; query_box_end/2 draws that end.
+      border_sides:
+        if(field == :query, do: [:top, :bottom, :left], else: [:top, :right, :bottom, :left]),
       focused: state.focused and state.focused_field == field,
       editable: true,
       colors: field_colors(theme),
       font: field_font(theme)
     }
+  end
+
+  # The query's TEXT stops short of the toggles drawn inside its box, by the
+  # gap the toggles keep from each other. A TextField spanning the box took a
+  # toggle click as a click in the text: it dropped the query's selection and
+  # put the caret under the toggle, and a long query ran on under them, caret
+  # and all (QA B-143; the find bar's B-045 / B-137). The box itself, the
+  # `{:field, :query}` widget, is unchanged.
+  defp text_width(%{id: {:field, :query}} = w, %State{} = state) do
+    widgets = State.header_widgets(state)
+    case_toggle = Enum.find(widgets, &(&1.id == {:toggle, :case_sensitive}))
+    regex_toggle = Enum.find(widgets, &(&1.id == {:toggle, :regex}))
+    gap = regex_toggle.x - (case_toggle.x + case_toggle.w)
+    max(case_toggle.x - gap - w.x, 1)
+  end
+
+  defp text_width(w, _state), do: w.w
+
+  # The query box's right-hand end, round the toggles. The TextField stops at
+  # text_width/2 and draws no right edge (`border_sides`), so this carries its
+  # fill and its top, right and bottom lines on to the box's end, lit as the
+  # field is lit. Drawn first in the widgets group, under the toggles.
+  defp query_box_end(graph, %State{theme: theme} = state) do
+    box = Enum.find(State.header_widgets(state), &(&1.id == {:field, :query}))
+    x0 = box.x + text_width(box, state)
+    x1 = box.x + box.w
+    {y0, y1} = {box.y, box.y + box.h}
+    focused? = state.focused and state.focused_field == :query
+    border = if focused?, do: theme.field_focus_border, else: theme.field_border
+
+    graph
+    |> Primitives.rect({x1 - x0, box.h}, fill: theme.field_background, translate: {x0, y0})
+    |> Primitives.group(
+      fn g ->
+        g
+        |> Primitives.line({{x0, y0}, {x1, y0}})
+        |> Primitives.line({{x1, y0}, {x1, y1}})
+        |> Primitives.line({{x0, y1}, {x1, y1}})
+      end,
+      stroke: {1, border}
+    )
   end
 
   # A TextField measures text, so it needs real metrics rather than a font
@@ -882,7 +935,10 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   defp render_header_widget(graph, %{id: :status} = w, %State{theme: theme} = state) do
     {text, colour} = status_line(state)
 
-    Primitives.text(graph, text,
+    # Whatever the line says stays in its slot. An invalid regex's message
+    # ran on through the ‹ › ⚙ ⊘ buttons and off the pane (B-049); its start
+    # is the part that says what is wrong, so that is the part kept.
+    Primitives.text(graph, clip(text, w.w, theme.small_font_size),
       translate: {w.x, w.y + w.h - 6},
       fill: colour,
       font: theme.font,
@@ -916,8 +972,16 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
   defp navigation_status(%{total_matches: 0}), do: "no matches"
 
+  # Counted over the same groups as the total: a group marked
+  # `navigable?: false` (filenames matching the query) is neither, and
+  # counting its rows read "2 of 4" on the first match.
   defp navigation_status(%{active_match: active, files: files, total_matches: total}) do
-    flat = for file <- files, match <- file.matches, do: {file.path, match.line, match.col}
+    flat =
+      for file <- files,
+          Map.get(file, :navigable?, true),
+          match <- file.matches,
+          do: {file.path, match.line, match.col}
+
     current = (Enum.find_index(flat, &(&1 == active)) || 0) + 1
     "#{current} of #{total}"
   end
@@ -964,10 +1028,10 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   defp clip_left(text, width, font_size) do
     limit = max_chars(width, font_size)
 
-    if String.length(text) <= limit do
+    if cells(text) <= limit do
       text
     else
-      "…" <> String.slice(text, (String.length(text) - max(limit - 1, 0))..-1//1)
+      "…" <> (text |> String.reverse() |> take_cells(max(limit - 1, 0)) |> String.reverse())
     end
   end
 
@@ -1037,7 +1101,8 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
       |> Enum.min(fn -> state.frame.size.width end)
 
     room = action_left - text_x - 4
-    label = clip(row.label, room, theme.font_size)
+    row = fit_match(row, room, theme.font_size)
+    label = clip(row.label, room, theme.font_size, Map.get(row, :keep_tail, 0))
 
     Primitives.group(
       graph,
@@ -1090,10 +1155,14 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
     if visible > 0 do
       cw = char_width(theme.font_size)
+      # Cells, not graphemes (QA B-372): a BOM or zero-width space before the
+      # match is a grapheme that draws nothing, and slid the band right.
+      lead = cells(String.slice(row.label, 0, row.match_start))
+      span = cells(String.slice(row.label, row.match_start, visible))
 
-      Primitives.rect(graph, {visible * cw, theme.font_size + 2},
+      Primitives.rect(graph, {span * cw, theme.font_size + 2},
         fill: fade_if_stale(theme.match_highlight, state),
-        translate: {x + row.match_start * cw, @highlight_top}
+        translate: {x + lead * cw, @highlight_top}
       )
     else
       graph
@@ -1101,6 +1170,37 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   end
 
   defp maybe_match_highlight(graph, _row, _x, _drawn_chars, _theme, _state), do: graph
+
+  # The row's text is clipped to the room the row has, which in a narrow pane
+  # can end before the match does: the row showed the words BEFORE the match
+  # and an ellipsis. Such a row drops text from just after its line number
+  # instead, so the match sits a few characters in, behind a "…".
+  @lead_in 4
+
+  defp fit_match(%{kind: :match} = row, room, font_size) do
+    limit = max_chars(room, font_size)
+    gutter = String.length("#{row.line}  ")
+    rel = row.match_start - gutter
+    lead = min(@lead_in, max(limit - 1 - gutter - 1 - row.match_len, 0))
+    cut = rel - lead
+
+    # In cells, not graphemes: a zero-width character takes no room (QA B-376).
+    if cells(row.label) > limit and
+         cells(String.slice(row.label, 0, row.match_start + row.match_len)) > limit - 1 and
+         cut > 1 do
+      %{
+        row
+        | label:
+            String.slice(row.label, 0, gutter) <>
+              "…" <> String.slice(row.label, (gutter + cut)..-1//1),
+          match_start: gutter + 1 + lead
+      }
+    else
+      row
+    end
+  end
+
+  defp fit_match(row, _room, _font_size), do: row
 
   # Half way to the pane's own colour, which reads as "not yet" in a light
   # theme and a dark one alike — the results are still legible, still
@@ -1196,13 +1296,44 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
   defp char_width(font_size), do: font_size * 0.6
 
+  # Cells as the driver draws them: none for a BOM or zero-width space (QA
+  # B-372), three for a ZWJ family, two for 👍🏽 (QA B-380).
+  defp cells(text), do: ScenicWidgets.DisplayText.cells(text)
+
+  # The longest head of `text` that draws in `n` cells: the row's room is
+  # cells, and a zero-width grapheme takes none of it (QA B-376).
+  defp take_cells(text, n) do
+    text
+    |> String.graphemes()
+    |> Enum.reduce_while({[], 0}, fn g, {kept, used} ->
+      used = used + cells(g)
+      if used > n, do: {:halt, {kept, used}}, else: {:cont, {[g | kept], used}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+    |> Enum.join()
+  end
+
   defp max_chars(width, font_size), do: max(trunc(width / char_width(font_size)), 0)
 
   defp clip(text, width, font_size) do
     limit = max_chars(width, font_size)
 
-    if String.length(text) <= limit,
+    if cells(text) <= limit,
       do: text,
-      else: String.slice(text, 0, max(limit - 1, 0)) <> "…"
+      else: take_cells(text, max(limit - 1, 0)) <> "…"
+  end
+
+  # Clipped in the middle instead, keeping the last `tail` characters: a file
+  # header's `  (N)`. Too narrow for even the tail and one character of the
+  # head, it clips like any other label.
+  defp clip(text, width, font_size, tail) do
+    limit = max_chars(width, font_size)
+
+    if tail == 0 or cells(text) <= limit or limit < tail + 2 do
+      clip(text, width, font_size)
+    else
+      take_cells(text, limit - tail - 1) <> "…" <> String.slice(text, -tail, tail)
+    end
   end
 end

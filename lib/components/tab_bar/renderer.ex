@@ -11,6 +11,7 @@ defmodule ScenicWidgets.TabBar.Renderer do
   alias Scenic.Graph
   alias Scenic.Primitives
   alias ScenicWidgets.TabBar.State
+  alias ScenicWidgets.DisplayText
 
   @doc """
   Initial render - create all UI elements.
@@ -90,7 +91,10 @@ defmodule ScenicWidgets.TabBar.Renderer do
     |> Primitives.rect(
       {frame.size.width, theme.height},
       id: :tab_bar_background,
-      fill: theme.background
+      fill: theme.background,
+      # Clicks are hit-tested, not requested: a modal's backdrop drawn above
+      # the bar then takes the click instead of the tab under it.
+      input: :cursor_button
     )
   end
 
@@ -121,7 +125,9 @@ defmodule ScenicWidgets.TabBar.Renderer do
       if tab.closeable, do: theme.close_button_size + theme.close_button_margin, else: 0
 
     text_max_width = width - theme.tab_padding * 2 - close_width
-    truncated_label = truncate_label(tab.label, text_max_width, theme.font_size)
+    # A newline or tab in a file name is drawn as its picture, on one line (QA B-338).
+    truncated_label =
+      truncate_label(DisplayText.visible(tab.label), text_max_width, theme.font_size)
 
     # Build the tab group
     # Use string ID so ScenicMCP click_element("tab_bar_<uuid>") can find this element
@@ -162,7 +168,9 @@ defmodule ScenicWidgets.TabBar.Renderer do
     )
   end
 
-  defp dragging?(%State{drag_active?: true, dragging_tab_id: id}, id) when not is_nil(id), do: true
+  defp dragging?(%State{drag_active?: true, dragging_tab_id: id}, id) when not is_nil(id),
+    do: true
+
   defp dragging?(_state, _tab_id), do: false
 
   # The one place a tab's fill is decided, so the hover, selection and drag
@@ -520,10 +528,23 @@ defmodule ScenicWidgets.TabBar.Renderer do
     # "bet...", while "alpha.ex" rounded the other way and displayed in full.
     max_chars = trunc(max_width / char_width + 1.0e-9)
 
-    if String.length(label) <= max_chars do
+    # Counted in drawn cells, as the tab was sized (QA B-379).
+    if DisplayText.cells(label) <= max_chars do
       label
     else
-      String.slice(label, 0, max(0, max_chars - 3)) <> "..."
+      # One "…", as the tree and the menus cut, not three cells of "..." (QA B-306).
+      fit_cells(label, max(0, max_chars - 1)) <> "…"
     end
+  end
+
+  # The longest run of whole graphemes from the start that fits in `cells`.
+  defp fit_cells(label, cells) do
+    label
+    |> String.graphemes()
+    |> Enum.reduce_while({"", 0}, fn g, {kept, used} ->
+      used = used + DisplayText.cells(g)
+      if used <= cells, do: {:cont, {kept <> g, used}}, else: {:halt, {kept, used}}
+    end)
+    |> elem(0)
   end
 end

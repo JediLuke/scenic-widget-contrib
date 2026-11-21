@@ -82,7 +82,7 @@ defmodule ScenicWidgets.SearchPane do
   @impl Scenic.Scene
   def init(scene, data, _opts) do
     state = State.new(data)
-    graph = Renderizer.render(state)
+    graph = Renderizer.render(%{state | seed_selected?: true})
 
     scene =
       scene
@@ -142,15 +142,13 @@ defmodule ScenicWidgets.SearchPane do
   # searched for. The field shows it SELECTED so the next character typed
   # replaces it, rather than appending to a guess you then have to notice and
   # delete.
-  # An echo of what the field already holds is not a new query. The host
-  # mirrors the store's query back to the pane so that a search set off from
-  # anywhere else shows up here — but the pane is usually where it came from,
-  # and re-seeding on every keystroke would select the text just typed and
-  # let the next character replace it. Which is a field that only ever holds
-  # one letter.
-  def handle_put({:set_query, query}, %{assigns: %{state: %State{query: query}}} = scene),
-    do: {:noreply, scene}
-
+  # Even when it is the query the field already holds: that is the pane
+  # being asked for again (Ctrl+Shift+F with it open), and the user means
+  # to search for something new, as with Ctrl+F in the find bar. Skipped as
+  # an echo, the field kept its caret and the next key was appended. So a
+  # host must send this only when the user asks — never to mirror back a
+  # query the pane itself reported, or the text just typed is selected and
+  # the next character replaces it.
   def handle_put({:set_query, query}, scene) do
     state = scene.assigns.state
     Scenic.Scene.put_child(scene, Renderizer.field_id(:query), {:seed_text, query})
@@ -174,7 +172,15 @@ defmodule ScenicWidgets.SearchPane do
     {:noreply, focus_fields(redraw(scene, state), state)}
   end
 
+  # A blur is a click somewhere outside the pane (the panel's own overhang is
+  # gated off the document, B-275), and a menu closes when you click away from
+  # it. Left open, it hung over the document after a click there (QA B-274).
   def handle_put(:blur, scene) do
+    scene =
+      if scene.assigns.state.domain_open?,
+        do: close_settings(scene, scene.assigns.state),
+        else: scene
+
     state = %{scene.assigns.state | focused: false}
     {:noreply, focus_fields(redraw(scene, state), state)}
   end
@@ -298,6 +304,21 @@ defmodule ScenicWidgets.SearchPane do
     end
   end
 
+  # Ctrl+Alt+Enter (main or keypad): Replace All, the key the find bar answers
+  # to (QA B-034, Q-010), from either field while the replacement row is open.
+  # The same message as the button and as Enter in the replacement, so it only
+  # asks: the host confirms before anything is written (QA B-207). A field
+  # leaves a modified Enter alone, so this is the only answer.
+  defp route_input(
+         {:key, {key, 1, mods}},
+         _context,
+         %{assigns: %{state: %State{focused: true, replace_open?: true} = state}} = scene
+       )
+       when key in [:key_enter, :key_kpenter] and mods in [[:ctrl, :alt], [:alt, :ctrl]] do
+    send_parent_event(scene, {:search_pane, :replace_all, state.replace})
+    {:noreply, scene}
+  end
+
   defp route_input({:cursor_button, {:btn_left, 1, _mods, coords}}, _context, scene) do
     click(scene, coords)
   end
@@ -371,6 +392,24 @@ defmodule ScenicWidgets.SearchPane do
       when id in [:search_pane_query_field, :search_pane_replace_field] do
     state = State.focus_field(scene.assigns.state, field_of(id))
     {:noreply, focus_fields(redraw(scene, state), state)}
+  end
+
+  # A field blurs itself on any click outside it: the pane's ‹ ›, a result,
+  # its empty background. While the pane still holds the keyboard that left it
+  # with nothing: the next keys went nowhere (QA B-140). The host takes the
+  # keyboard off the pane with :blur, which this does not undo.
+  def handle_event({:focus_lost, id}, _from, %{assigns: %{state: state}} = scene)
+      when id in [:search_pane_query_field, :search_pane_replace_field] do
+    if state.focused and state.focused_field == field_of(id),
+      do: {:noreply, focus_fields(scene, state)},
+      else: {:noreply, scene}
+  end
+
+  # A copy, cut or paste a field refused (a clipboard that is not UTF-8
+  # text): pass it on so the host says so, as it does in the document.
+  def handle_event({:clipboard_error, operation, reason}, _from, scene) do
+    send_parent_event(scene, {:search_pane, :clipboard_error, operation, reason})
+    {:noreply, scene}
   end
 
   def handle_event(_event, _from, scene), do: {:noreply, scene}
@@ -828,6 +867,7 @@ defmodule ScenicWidgets.SearchPane do
   # from scratch would take them with it on every keystroke.
   defp redraw(scene, state) do
     old_state = scene.assigns.state
+    report_settings_rect(scene, old_state, state)
 
     # Opening or closing the replacement row changes which FIELDS exist, and a
     # field is a component: it has to be built, not drawn. That is the one
@@ -844,6 +884,27 @@ defmodule ScenicWidgets.SearchPane do
     else
       do_redraw(scene, old_state, state)
     end
+  end
+
+  # The settings panel hangs out of the pane over whatever is beside it, and
+  # that takes clicks too. Only the host can tell it to leave them alone, so
+  # it hears where the panel is, in screen coordinates, every time that
+  # changes: opened, closed, grown by a scope folder, moved with the pane
+  # (QA B-275).
+  defp report_settings_rect(scene, old_state, state) do
+    rect = settings_rect(state)
+
+    if rect != settings_rect(old_state),
+      do: send_parent_event(scene, {:search_pane, :settings_rect, rect})
+  end
+
+  defp settings_rect(%State{domain_open?: false}), do: nil
+
+  defp settings_rect(%State{} = state) do
+    panel = State.settings_frame(state)
+    {px, py} = panel.pin.point
+    {pin_x, pin_y} = state.frame.pin.point
+    %{x: pin_x + px, y: pin_y + py, width: panel.size.width, height: panel.size.height}
   end
 
   defp do_redraw(scene, old_state, state) do
@@ -888,13 +949,13 @@ defmodule ScenicWidgets.SearchPane do
                mark = if node.checked?, do: "[x] ", else: "[ ] "
 
                [
-                 {:"search_pane_scope_#{node.id}", nb.x, nb.y, nb.width, nb.height,
+                 {path_atom("search_pane_scope_#{node.id}"), nb.x, nb.y, nb.width, nb.height,
                   mark <> node.label}
                  | if node.children == [] do
                      []
                    else
                      [
-                       {:"search_pane_scope_expand_#{node.id}", nb.expander.x, nb.y,
+                       {path_atom("search_pane_scope_expand_#{node.id}"), nb.expander.x, nb.y,
                         nb.expander.width, nb.height,
                         if(node.expanded?, do: "Collapse ", else: "Expand ") <> node.label}
                      ]
@@ -969,32 +1030,52 @@ defmodule ScenicWidgets.SearchPane do
           [row_entry | actions]
         end)
 
-      :ets.match_delete(viewport.semantic_table, {{:search_pane, :_}, :_})
-      :ets.match_delete(viewport.semantic_index, {:_, {:search_pane, :_}})
-
       elements = header ++ settings ++ body
 
-      Enum.each(elements, fn {id, x, y, w, h, label} ->
-        entry = %Scenic.Semantic.Compiler.Entry{
-          id: id,
-          type: :button,
-          module: nil,
-          parent_id: nil,
-          children: [],
-          local_bounds: %{left: x, top: y, width: w, height: h},
-          screen_bounds: %{left: pin_x + x, top: pin_y + y, width: w, height: h},
-          clickable: true,
-          focusable: false,
-          label: label,
-          role: :button,
-          value: nil,
-          hidden: false,
-          z_index: 0
-        }
+      entries =
+        Enum.map(elements, fn {id, x, y, w, h, label} ->
+          entry = %Scenic.Semantic.Compiler.Entry{
+            id: id,
+            type: :button,
+            module: nil,
+            parent_id: nil,
+            children: [],
+            local_bounds: %{left: x, top: y, width: w, height: h},
+            screen_bounds: %{left: pin_x + x, top: pin_y + y, width: w, height: h},
+            clickable: true,
+            focusable: false,
+            label: label,
+            role: :button,
+            value: nil,
+            hidden: false,
+            z_index: 0
+          }
 
-        :ets.insert(viewport.semantic_table, {{:search_pane, id}, entry})
-        :ets.insert(viewport.semantic_index, {id, {:search_pane, id}})
-      end)
+          {{:search_pane, id}, entry}
+        end)
+        # One entry per name, the last drawn winning, as when each was
+        # inserted in turn: a list insert keeps an undefined one of a pair.
+        |> Map.new()
+        |> Map.to_list()
+
+      # Written over the old entries, and only THEN the ones no longer drawn
+      # dropped. Clearing them all first left a moment, on every redraw, in
+      # which nothing of the pane had a name: a lookup landing in it found no
+      # Aa toggle although it never left the screen (QA B-086).
+      :ets.insert(viewport.semantic_table, entries)
+
+      :ets.insert(
+        viewport.semantic_index,
+        Enum.map(entries, fn {{_, id} = key, _} -> {id, key} end)
+      )
+
+      drawn = MapSet.new(entries, &elem(&1, 0))
+
+      for [id] <- :ets.match(viewport.semantic_table, {{:search_pane, :"$1"}, :_}),
+          not MapSet.member?(drawn, {:search_pane, id}) do
+        :ets.delete(viewport.semantic_table, {:search_pane, id})
+        :ets.delete_object(viewport.semantic_index, {id, {:search_pane, id}})
+      end
     end
 
     :ok
@@ -1002,8 +1083,11 @@ defmodule ScenicWidgets.SearchPane do
 
   defp semantic_id(:replace_caret), do: :search_pane_replace_caret
   defp semantic_id({:scope_row, :scope_header}), do: :search_pane_scope
-  defp semantic_id({:scope_row, {:scope, id}}), do: :"search_pane_scope_#{id}"
-  defp semantic_id({:scope_expand, {:scope, id}}), do: :"search_pane_scope_expand_#{id}"
+  defp semantic_id({:scope_row, {:scope, id}}), do: path_atom("search_pane_scope_#{id}")
+
+  defp semantic_id({:scope_expand, {:scope, id}}),
+    do: path_atom("search_pane_scope_expand_#{id}")
+
   defp semantic_id(:clear), do: :search_pane_clear
   defp semantic_id(:edit_excludes), do: :search_pane_edit_excludes
   defp semantic_id(:replace_one), do: :search_pane_replace_one
@@ -1018,19 +1102,47 @@ defmodule ScenicWidgets.SearchPane do
   defp semantic_id(:scope_header), do: :search_pane_scope
   defp semantic_id({:field, field}), do: :"search_pane_field_#{field}"
   defp semantic_id({:toggle, option}), do: :"search_pane_toggle_#{option}"
-  defp semantic_id({:scope, id}), do: :"search_pane_scope_#{id}"
+  defp semantic_id({:scope, id}), do: path_atom("search_pane_scope_#{id}")
   defp semantic_id(:expand), do: :search_pane_expand
-  defp semantic_id({:dir, path}), do: :"search_pane_dir_#{path}"
-  defp semantic_id({:file, path}), do: :"search_pane_file_#{path}"
-  defp semantic_id({:match, path, line, col}), do: :"search_pane_match_#{line}_#{col}_#{path}"
-  defp semantic_id({:dismiss_file, path}), do: :"search_pane_dismiss_file_#{path}"
-  defp semantic_id({:replace_file, path}), do: :"search_pane_replace_file_#{path}"
+  defp semantic_id({:dir, path}), do: path_atom("search_pane_dir_#{path}")
+  defp semantic_id({:file, path}), do: path_atom("search_pane_file_#{path}")
+
+  defp semantic_id({:match, path, line, col}),
+    do: path_atom("search_pane_match_#{line}_#{col}_#{path}")
+
+  defp semantic_id({:dismiss_file, path}), do: path_atom("search_pane_dismiss_file_#{path}")
+  defp semantic_id({:replace_file, path}), do: path_atom("search_pane_replace_file_#{path}")
 
   defp semantic_id({:dismiss_match, path, line, col}),
-    do: :"search_pane_dismiss_match_#{line}_#{col}_#{path}"
+    do: path_atom("search_pane_dismiss_match_#{line}_#{col}_#{path}")
 
   defp semantic_id({:replace_match, path, line, col}),
-    do: :"search_pane_replace_match_#{line}_#{col}_#{path}"
+    do: path_atom("search_pane_replace_match_#{line}_#{col}_#{path}")
+
+  # An atom holds at most 255 characters and a path has no such limit: one
+  # result deep enough (a Java package tree, a symlink cycle walked to ELOOP)
+  # raised SystemLimitError here, and the pane died with the query in it. A
+  # name too long keeps its start and its end, joined by a hash of the whole,
+  # so it still says which row it is and two long paths stay apart. A name
+  # that fits is exactly the atom it always was.
+  @max_atom_chars 255
+  @atom_head_chars 40
+  @doc false
+  def path_atom(name) do
+    chars = String.to_charlist(name)
+
+    if length(chars) <= @max_atom_chars do
+      List.to_atom(chars)
+    else
+      hash = name |> :erlang.phash2() |> Integer.to_charlist(36)
+      tail_chars = @max_atom_chars - @atom_head_chars - length(hash) - 2
+
+      List.to_atom(
+        Enum.take(chars, @atom_head_chars) ++
+          ~c"_" ++ hash ++ ~c"_" ++ Enum.take(chars, -tail_chars)
+      )
+    end
+  end
 
   # The scope rows carry their own row, so they can say WHICH directory they
   # are and whether it is being searched — every one of them used to publish

@@ -93,6 +93,9 @@ defmodule ScenicWidgets.SearchPane.State do
     :scroll,
     query: "",
     replace: "",
+    # Only the pane's FIRST build shows a seeded query selected: a rebuild
+    # (opening the replace row) must keep the caret the user left (QA B-265).
+    seed_selected?: false,
     focused_field: :query,
     focused: false,
     hovered: nil,
@@ -151,9 +154,10 @@ defmodule ScenicWidgets.SearchPane.State do
       query: query,
       replace: Map.get(data, :replace, ""),
       focused: Map.get(data, :focused, false),
-      focused_field: Map.get(data, :focus_field, :query),
       scroll: ScrollState.new(data.frame, content_height: 0, direction: :vertical)
     }
+
+    state = focus_field(state, Map.get(data, :focus_field, :query))
 
     # The project row of the scope tree starts open here too, not only when a
     # later snapshot changes the root. The pane is now BORN with the right
@@ -993,6 +997,9 @@ defmodule ScenicWidgets.SearchPane.State do
       id: {:file, file.path},
       kind: :file,
       label: "#{label}  (#{length(file.matches)})",
+      # The count is what the header is for: when the row is too narrow it is
+      # the name that gives way (QA B-267).
+      keep_tail: String.length("  (#{length(file.matches)})"),
       path: file.path,
       depth: depth,
       collapsed?: collapsed?,
@@ -1245,8 +1252,13 @@ defmodule ScenicWidgets.SearchPane.State do
       when field in @fields and is_binary(text),
       do: Map.put(state, field, text)
 
-  def focus_field(%__MODULE__{} = state, field) when field in @fields,
-    do: %{state | focused_field: field}
+  # The replacement field only exists while its row is open, so focusing it
+  # opens the row. Otherwise the keyboard goes to a field that was never built
+  # and everything typed is lost (QA B-011).
+  def focus_field(%__MODULE__{} = state, :replace),
+    do: %{state | focused_field: :replace, replace_open?: true}
+
+  def focus_field(%__MODULE__{} = state, :query), do: %{state | focused_field: :query}
 
   def next_field(%__MODULE__{focused_field: field} = state) do
     idx = Enum.find_index(@fields, &(&1 == field))

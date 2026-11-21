@@ -37,6 +37,7 @@ defmodule ScenicWidgets.IconMenu.Renderer do
       initial_render(Graph.build(), new_state)
     else
       graph
+      |> update_background_input(old_state, new_state)
       |> update_icon_buttons(old_state, new_state)
       |> update_dropdown(old_state, new_state)
     end
@@ -46,7 +47,7 @@ defmodule ScenicWidgets.IconMenu.Renderer do
   # Initial Rendering
   # ===========================================================================
 
-  defp render_background(graph, %State{frame: frame, theme: theme}) do
+  defp render_background(graph, %State{frame: frame, theme: theme} = state) do
     # Draw background across the full frame width
     frame_width = get_frame_width(frame)
 
@@ -56,6 +57,25 @@ defmodule ScenicWidgets.IconMenu.Renderer do
       id: :icon_menu_background,
       fill: theme.background
     )
+    |> update_background_input(nil, state)
+  end
+
+  # The background is the bar's hit area while every menu is shut, and has
+  # none while one is open (IconMenu then requests every click): see
+  # IconMenu's @shut_inputs.
+  defp update_background_input(graph, %State{active_menu: nil}, %State{active_menu: nil}),
+    do: graph
+
+  defp update_background_input(graph, %State{active_menu: open}, %State{active_menu: also_open})
+       when not is_nil(open) and not is_nil(also_open),
+       do: graph
+
+  defp update_background_input(graph, _old_state, %State{active_menu: active_menu}) do
+    input = if active_menu, do: nil, else: [:cursor_button]
+
+    Graph.modify(graph, :icon_menu_background, fn p ->
+      Scenic.Primitive.put_style(p, :input, input)
+    end)
   end
 
   defp get_frame_width(%Widgex.Frame{size: %{width: w}}), do: w

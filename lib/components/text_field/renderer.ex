@@ -68,6 +68,8 @@ defmodule ScenicWidgets.TextField.Renderer do
   cached rows are visible.
   """
   def prepare_display_cache(%State{} = state) do
+    state = memo_semantic_text(state)
+
     if display_cache_valid?(state) do
       state
     else
@@ -82,6 +84,18 @@ defmodule ScenicWidgets.TextField.Renderer do
       }
     end
   end
+
+  # Every content rebuild (a selection change, a scroll past the drawn
+  # window) draws the hidden semantic primitive, and joining a 100,000-line
+  # document for it took ~50 ms each time (QA B-352). Join once per text.
+  defp memo_semantic_text(%State{lines: lines, semantic_text: {lines, _text}} = state),
+    do: state
+
+  defp memo_semantic_text(%State{} = state),
+    do: %{state | semantic_text: {state.lines, State.get_text(state)}}
+
+  defp semantic_text(%State{lines: lines, semantic_text: {lines, text}}), do: text
+  defp semantic_text(%State{} = state), do: State.get_text(state)
 
   defp display_cache_key(%State{} = state) do
     {state.lines, state.folds, state.wrap_mode, content_area_width(state), state.font,
@@ -301,7 +315,16 @@ defmodule ScenicWidgets.TextField.Renderer do
     # Build line number to source line mapping for wrapped lines
     # This returns one entry per DISPLAY line
     {_display_lines, line_mapping} = projection(state)
-    foldable_lines = ScenicWidgets.TextField.Folding.foldable_lines(state.lines)
+    # Only a folded or hovered line draws a triangle, so only those are asked
+    # whether they fold. Every header in the document cost ~43 ms in a
+    # 100,000-line file, each time a scroll moved the drawn window (QA B-352).
+    foldable_lines =
+      (state.folds || MapSet.new())
+      |> MapSet.put(state.fold_hover_line)
+      |> Enum.filter(
+        &(is_integer(&1) and ScenicWidgets.TextField.Folding.foldable?(state.lines, &1))
+      )
+      |> MapSet.new()
 
     Primitives.group(
       graph,
@@ -492,10 +515,10 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp cursor_guide_position(state, padding, line_height) do
     {display_line, display_col} = source_to_display_cursor(state, state.cursor)
     display_text = Enum.at(wrap_lines(state), display_line - 1, "")
-    before = String.slice(display_text, 0, max(0, display_col - 1))
 
     {
-      padding + State.string_width(state, before) - state.scroll.offset_x,
+      padding + width_before_display_col(state, display_text, display_col) -
+        state.scroll.offset_x,
       (display_line - 1) * line_height + @multiline_row_y_offset - state.scroll.offset_y
     }
   end
@@ -769,10 +792,12 @@ defmodule ScenicWidgets.TextField.Renderer do
               state.mode != :single_line do
     {_lines, mapping} = projection(state)
 
-    display_lines
-    |> windowed_source_runs(mapping, first, last)
+    runs = windowed_source_runs(display_lines, mapping, first, last)
+    texts = run_source_texts(state.lines, runs)
+
+    runs
     |> Enum.reduce(%{}, fn {source, {first_row, segments}}, acc ->
-      source_text = Enum.at(state.lines, source - 1, "")
+      source_text = Map.fetch!(texts, source)
 
       case Map.get(highlights, source) do
         {^source_text, spans} when spans != [] ->
@@ -921,10 +946,9 @@ defmodule ScenicWidgets.TextField.Renderer do
     # Get the text before cursor to calculate accurate position
     display_lines = wrap_lines(state)
     current_line = Enum.at(display_lines, display_line - 1, "")
-    text_before_cursor = String.slice(current_line, 0, max(0, display_col - 1))
 
     # Calculate cursor X position
-    cursor_x = x_offset + State.string_width(state, text_before_cursor)
+    cursor_x = x_offset + width_before_display_col(state, current_line, display_col)
 
     # For single-line mode, center cursor vertically (text uses text_base: :middle)
     # For multi-line, use standard line-based positioning
@@ -964,7 +988,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp render_semantic_content(graph, %State{} = state) do
     graph
     |> Primitives.text(
-      State.get_text(state),
+      semantic_text(state),
       id: :semantic_content,
       hidden: true,
       semantic: semantic_metadata(state)
@@ -1014,10 +1038,17 @@ defmodule ScenicWidgets.TextField.Renderer do
     {display_lines, mapping} = projection(state)
     {first, last} = State.visible_display_range(state, length(display_lines))
 
-    windowed_source_runs(display_lines, mapping, first, last)
-    |> Enum.filter(fn {source, _run} -> source >= sel_start_line and source <= sel_end_line end)
+    runs =
+      display_lines
+      |> windowed_source_runs(mapping, first, last)
+      |> Enum.filter(fn {source, _run} -> source >= sel_start_line and source <= sel_end_line end)
+      |> Map.new()
+
+    texts = run_source_texts(state.lines, runs)
+
+    runs
     |> Enum.reduce(graph, fn {source, {first_row, segments}}, acc_graph ->
-      source_text = Enum.at(state.lines, source - 1, "")
+      source_text = Map.fetch!(texts, source)
 
       # Selected character range on this source line, 0-based, end-exclusive.
       from = if source == sel_start_line, do: sel_start_col - 1, else: 0
@@ -1027,19 +1058,45 @@ defmodule ScenicWidgets.TextField.Renderer do
           do: sel_end_col - 1,
           else: String.length(source_text)
 
+      {segments, summary} = split_fold_summary(state, source, segments)
+      summary_row = first_row + length(segments)
+
+      acc_graph =
+        if summary != nil and source < sel_end_line and summary_row >= first and
+             summary_row <= last,
+           do:
+             highlight_fold_summary(
+               acc_graph,
+               state,
+               summary,
+               summary_row,
+               x_offset,
+               selection_color
+             ),
+           else: acc_graph
+
       segments
       |> segment_source_starts(source_text)
+      |> with_hanging_spaces(String.length(source_text))
       |> Enum.with_index(first_row)
-      |> Enum.reduce(acc_graph, fn {{segment, seg_start}, row}, g ->
+      |> Enum.reduce(acc_graph, fn {{segment, seg_start, hang}, row}, g ->
         seg_len = String.length(segment)
         a = max(seg_start, from)
-        b = min(seg_start + seg_len, to)
+        # The spaces swallowed at the break hang off this row (QA B-256): a
+        # selection holding only them used to paint nothing at all.
+        b = min(seg_start + seg_len + hang, to)
         # A blank line inside the selection still shows a sliver.
         covered? = b > a or (seg_len == 0 and to > from)
 
         if covered? and row >= first and row <= last do
-          lead = State.string_width(state, String.slice(segment, 0, a - seg_start))
-          width = max(1, State.string_width(state, String.slice(segment, a - seg_start, b - a)))
+          {lead, width} =
+            if b > seg_start + seg_len or ends_in_hanging_tab?(state, segment) do
+              lead = width_before_display_col(state, segment, a - seg_start + 1)
+              {lead, max(1, width_before_display_col(state, segment, b - seg_start + 1) - lead)}
+            else
+              {State.string_width(state, String.slice(segment, 0, a - seg_start)),
+               max(1, width_between(state, segment, a - seg_start, b - seg_start))}
+            end
 
           Primitives.rect(
             g,
@@ -1053,6 +1110,30 @@ defmodule ScenicWidgets.TextField.Renderer do
         end
       end)
     end)
+  end
+
+  # A folded header's run ends with its "… N lines" row, which is no text of
+  # the source line. A selection that runs past the header's end takes the
+  # hidden lines, so that row is lit: otherwise only the line after the fold
+  # looked selected, and typing removed the whole block unseen (QA B-205).
+  defp split_fold_summary(%State{folds: folds} = state, source, segments) do
+    if folds != nil and MapSet.member?(folds, source) and
+         ScenicWidgets.TextField.Folding.hiding_header(state.lines, folds, source + 1) != nil,
+       do: {Enum.drop(segments, -1), List.last(segments)},
+       else: {segments, nil}
+  end
+
+  defp highlight_fold_summary(graph, state, summary, row, x_offset, selection_color) do
+    label = String.trim_leading(summary)
+    indent = String.slice(summary, 0, String.length(summary) - String.length(label))
+
+    Primitives.rect(
+      graph,
+      {max(1, State.string_width(state, label)), State.line_height(state)},
+      fill: selection_color,
+      translate: {x_offset + State.string_width(state, indent), row_top(state, row)},
+      id: {:selection_highlight, row}
+    )
   end
 
   # ===== SEARCH MATCH HIGHLIGHTING =====
@@ -1083,6 +1164,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     {display_lines, mapping} = projection(state)
     {first, last} = State.visible_display_range(state, length(display_lines))
     runs = windowed_source_runs(display_lines, mapping, first, last)
+    texts = run_source_texts(state.lines, runs)
 
     matches
     |> Enum.with_index()
@@ -1090,31 +1172,65 @@ defmodule ScenicWidgets.TextField.Renderer do
     |> Enum.group_by(fn {{line, _col, _text}, _idx} -> line end)
     |> Enum.reduce(graph, fn {line, line_matches}, acc_graph ->
       {first_row, segments} = Map.fetch!(runs, line)
-      starts = segment_source_starts(segments, Enum.at(state.lines, line - 1, ""))
+      source_text = Map.fetch!(texts, line)
+      {segments, _summary} = split_fold_summary(state, line, segments)
+
+      rows =
+        segments
+        |> segment_source_starts(source_text)
+        |> with_hanging_spaces(String.length(source_text))
+        |> Enum.with_index(first_row)
 
       Enum.reduce(line_matches, acc_graph, fn {{_line, col, match_text}, idx}, g ->
-        {row_offset, x} = locate_in_segments(starts, col, state)
-        row = first_row + row_offset
+        color = if idx == current_idx, do: current_match_color, else: match_color
 
-        if row < first or row > last do
-          g
-        else
-          color = if idx == current_idx, do: current_match_color, else: match_color
-
+        rows
+        |> match_pieces(col - 1, String.length(match_text), first, last, state)
+        |> Enum.with_index()
+        |> Enum.reduce(g, fn {{x, width, row}, piece}, g ->
           Primitives.rect(
             g,
-            {max(1, State.string_width(state, match_text)), line_height},
+            {max(1, width), line_height},
             fill: color,
             # Search paint belongs behind the glyph body, not against the
             # row's cap line. The font baseline leaves a little more air
             # below than above, so compensate visually rather than drawing a
             # mathematically centred block that reads too high.
             translate: {x_offset + x, (row - 1) * line_height + @multiline_row_y_offset + 2},
-            id: {:search_match, idx}
+            # A match's first piece keeps the match's own id.
+            id: if(piece == 0, do: {:search_match, idx}, else: {:search_match, idx, piece})
           )
-        end
+        end)
       end)
     end)
+  end
+
+  # {x, width, display_row} for each row of the window a match covers. A match
+  # the wrap breaks is painted row by row, like a selection, spaces hanging at
+  # the break included: one rect of the whole match's width ran off the end
+  # of its first row and left the rest of it, on the next row, unlit (QA
+  # B-260). An empty match (a regex like `^`) is a sliver at its column.
+  defp match_pieces([{_, first_row} | _] = rows, from, 0, first, last, state) do
+    starts = Enum.map(rows, fn {{segment, seg_start, _hang}, _row} -> {segment, seg_start} end)
+    {row_offset, x} = locate_in_segments(starts, from + 1, state)
+    row = first_row + row_offset
+    if row >= first and row <= last, do: [{x, 1, row}], else: []
+  end
+
+  defp match_pieces(rows, from, length, first, last, state) do
+    for {{segment, seg_start, hang}, row} <- rows,
+        row >= first and row <= last,
+        a = max(seg_start, from),
+        b = min(seg_start + String.length(segment) + hang, from + length),
+        a < b do
+      if b > seg_start + String.length(segment) or ends_in_hanging_tab?(state, segment) do
+        lead = width_before_display_col(state, segment, a - seg_start + 1)
+        {lead, width_before_display_col(state, segment, b - seg_start + 1) - lead, row}
+      else
+        {State.string_width(state, String.slice(segment, 0, a - seg_start)),
+         width_between(state, segment, a - seg_start, b - seg_start), row}
+      end
+    end
   end
 
   # Source lines with at least one display row inside first..last, as
@@ -1140,6 +1256,21 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp collect_runs(_texts, _mapping, _row, first, _last, run, acc),
     do: flush_run(run, first, acc)
+
+  # The text of each source line in `runs`, from one walk of the document.
+  # `Enum.at` per drawn row walked it again for every row: ~0.8 ms a row
+  # near the end of a 100,000-line file, a third of a drag tick (QA B-352).
+  defp run_source_texts(_lines, runs) when map_size(runs) == 0, do: %{}
+
+  defp run_source_texts(lines, runs) do
+    {low, high} = runs |> Map.keys() |> Enum.min_max()
+
+    lines
+    |> Enum.slice((low - 1)..(high - 1)//1)
+    |> Enum.with_index(low)
+    |> Enum.filter(fn {_text, source} -> Map.has_key?(runs, source) end)
+    |> Map.new(fn {text, source} -> {source, text} end)
+  end
 
   defp flush_run(nil, _first, acc), do: acc
 
@@ -1575,7 +1706,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       Graph.modify(graph, :semantic_content, fn primitive ->
         primitive =
           if old_state.lines != new_state.lines,
-            do: Scenic.Primitive.put(primitive, State.get_text(new_state)),
+            do: Scenic.Primitive.put(primitive, semantic_text(new_state)),
             else: primitive
 
         Scenic.Primitive.put_style(primitive, :semantic, semantic)
@@ -1702,9 +1833,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
     display_lines = wrap_lines(new_state)
     current_line = Enum.at(display_lines, display_line - 1, "")
-    text_before_cursor = String.slice(current_line, 0, max(0, display_col - 1))
-
-    cursor_x = x_offset + State.string_width(new_state, text_before_cursor)
+    cursor_x = x_offset + width_before_display_col(new_state, current_line, display_col)
 
     # For single-line mode, center cursor vertically (text uses text_base: :middle)
     # For multi-line, use standard line-based positioning
@@ -1941,6 +2070,60 @@ defmodule ScenicWidgets.TextField.Renderer do
     scroll.viewport_width - 40
   end
 
+  # How far into a display row a caret at `display_col` sits. A column past
+  # the row's text is among the spaces word wrap swallowed at the row's break
+  # (QA B-256): they hang off the row's end, measured as spaces, and stop at
+  # the wrap width so a long run of them cannot carry the caret out of the
+  # pane (wrapped text never scrolls sideways). The tabs that end a row hang
+  # the same way (QA B-325) and stop at the wrap width too.
+  defp width_before_display_col(%State{} = state, display_text, display_col) do
+    hang = display_col - 1 - String.length(display_text)
+
+    cond do
+      hang > 0 and state.wrap_mode != :none ->
+        padded = State.string_width(state, display_text <> String.duplicate(" ", hang))
+        min(padded, max(content_area_width(state), State.string_width(state, display_text)))
+
+      state.wrap_mode != :none and String.ends_with?(display_text, "\t") ->
+        width = State.string_width(state, String.slice(display_text, 0, max(0, display_col - 1)))
+        visible = State.string_width(state, String.trim_trailing(display_text, "\t"))
+        min(width, max(content_area_width(state), visible))
+
+      true ->
+        State.string_width(state, String.slice(display_text, 0, max(0, display_col - 1)))
+    end
+  end
+
+  # A wrapped row's trailing tab hangs off it and stops at the wrap width, so a
+  # band over it is measured as a caret is: `width_between/4` took it to its
+  # next stop and painted the band to the window's edge (QA B-327).
+  defp ends_in_hanging_tab?(%State{wrap_mode: mode}, segment),
+    do: mode != :none and String.ends_with?(segment, "\t")
+
+  # How wide a row's graphemes from..to (0-based, end-exclusive) are drawn. A
+  # tab reaches the next stop of the ROW: measured alone, a slice's tab went
+  # to the slice's own next stop, and a band over a mid-line tab was painted
+  # too wide (QA B-261). Without a tab the slice alone is enough.
+  defp width_between(%State{} = state, text, from, to) do
+    slice = String.slice(text, from, to - from)
+
+    if String.contains?(slice, "\t"),
+      do:
+        State.string_width(state, String.slice(text, 0, to)) -
+          State.string_width(state, String.slice(text, 0, from)),
+      else: State.string_width(state, slice)
+  end
+
+  # [{segment, source_start, hang}]: `hang` counts the spaces word wrap
+  # swallowed after each segment (before the next one, or at the line's end).
+  defp with_hanging_spaces(starts, source_length) do
+    ends = Enum.map(Enum.drop(starts, 1), &elem(&1, 1)) ++ [source_length]
+
+    Enum.zip_with(starts, ends, fn {segment, start}, next ->
+      {segment, start, max(next - start - String.length(segment), 0)}
+    end)
+  end
+
   defp build_display_projection(%State{} = state) do
     {lines, mapping, _memo} = build_display_projection_with_memo(state)
     {lines, mapping}
@@ -2063,6 +2246,39 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   @doc """
+  The last display column a caret may take on a row: one past its text, plus
+  the spaces word wrap swallowed at its break, which hang off the row's end
+  (QA B-256). A row its line continues on stops one short of them all: the
+  column after the last one is the next row's first. Clicks and Up/Down clamp
+  to this, so they reach the caret where it is drawn (QA B-259).
+  """
+  def display_row_last_col(%State{} = state, display_row) do
+    {display_lines, mapping} = projection(state)
+    row = display_row |> max(1) |> min(max(length(mapping), 1))
+    row_text = Enum.at(display_lines, row - 1, "")
+    last_col = String.length(row_text) + 1
+
+    if state.wrap_mode == :none or fold_placeholder_row?(state, row) do
+      last_col
+    else
+      source_line = display_to_source_line(state, row)
+      first_row = first_display_row(mapping, source_line) || row
+      source_text = Enum.at(state.lines, source_line - 1, "")
+      through_row = Enum.slice(display_lines, first_row - 1, row - first_row + 1)
+
+      row_end =
+        source_offset_after(Enum.drop(through_row, -1), source_text) + String.length(row_text)
+
+      if match?({^source_line, _}, Enum.at(mapping, row)) and
+           not fold_placeholder_row?(state, row + 1) do
+        last_col + max(source_offset_after(through_row, source_text) - row_end - 1, 0)
+      else
+        last_col + max(String.length(source_text) - row_end, 0)
+      end
+    end
+  end
+
+  @doc """
   How many display rows the document currently occupies.
 
   Vertical movement clamps against this rather than against the number of
@@ -2071,6 +2287,27 @@ defmodule ScenicWidgets.TextField.Renderer do
   def display_row_count(%State{} = state) do
     {_display_lines, mapping} = projection(state)
     max(length(mapping), 1)
+  end
+
+  @doc """
+  Whether a display row is the "… N lines" summary under a folded header: the
+  last row projected from a folded header whose next line it hides. It maps
+  back to the header, so a vertical move steps over it (QA B-190).
+  """
+  def fold_placeholder_row?(%State{folds: folds} = state, display_row) do
+    {_display_lines, mapping} = projection(state)
+
+    case Enum.slice(mapping, max(display_row - 1, 0), 2) do
+      [{source, _}, {source, _}] ->
+        false
+
+      [{source, _} | _] ->
+        MapSet.member?(folds || MapSet.new(), source) and
+          ScenicWidgets.TextField.Folding.hiding_header(state.lines, folds, source + 1) != nil
+
+      [] ->
+        false
+    end
   end
 
   @doc "The text drawn on one display row — what a click's X is measured against."
@@ -2122,7 +2359,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
       {line, text, count} ->
         indent = fold_summary_indent(text, state.tab_width || 2)
-        [{line, text}, {line, indent <> "… #{count} lines"}]
+        [{line, text}, {line, indent <> "… #{count} #{if count == 1, do: "line", else: "lines"}"}]
     end)
   end
 
@@ -2147,13 +2384,16 @@ defmodule ScenicWidgets.TextField.Renderer do
       String.graphemes(source_text),
       1,
       0,
-      false
+      nil
     )
   end
 
-  defp find_cursor_in_wrapped_lines([], source_col, _source, line_num, chars_consumed, _) do
-    # Cursor is past all content - place at end of last line
-    {max(1, line_num - 1), max(1, source_col - chars_consumed)}
+  # Past every row: the spaces wrap swallowed at the END of the line (QA
+  # B-256). They hang off the last row, so the caret is measured from that
+  # row's start. Measured from the row's end, as it was, a space typed right
+  # at the wrap point drew the caret at column 2 of the row.
+  defp find_cursor_in_wrapped_lines([], source_col, _source, line_num, _consumed, previous_start) do
+    {max(1, line_num - 1), max(1, source_col - (previous_start || 0))}
   end
 
   defp find_cursor_in_wrapped_lines(
@@ -2162,14 +2402,14 @@ defmodule ScenicWidgets.TextField.Renderer do
          source,
          line_num,
          chars_consumed,
-         had_previous_line
+         previous_start
        ) do
     line_length = String.length(line)
 
     # Account for the space that was consumed at wrap boundary
     # (when transitioning from a previous line to this one via word wrap)
     space_adjustment =
-      if had_previous_line do
+      if previous_start do
         source
         |> Enum.drop(chars_consumed)
         |> Enum.take_while(&(&1 == " "))
@@ -2198,8 +2438,14 @@ defmodule ScenicWidgets.TextField.Renderer do
           source,
           line_num + 1,
           source_chars_after,
-          true
+          source_start
         )
+
+      # Between two of the spaces swallowed at this row's break (QA B-256):
+      # they hang off the end of the previous row, so every caret step among
+      # them moves. This row's column 1 drew two columns in the same place.
+      previous_start != nil ->
+        {line_num - 1, source_col - previous_start}
 
       # Cursor is before this line (shouldn't happen normally)
       true ->

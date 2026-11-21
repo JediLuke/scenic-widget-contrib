@@ -56,9 +56,11 @@ defmodule ScenicWidgets.SideNav.State do
     # The inline rename box is an ordinary single-line text input: the name
     # being edited, and where the caret sits inside it (a grapheme index, so
     # 0 is before the first character and String.length/1 is past the last).
+    # rename_anchor is the other end of a selection (Ctrl+A), or nil for none.
     :renaming_id,
     :rename_value,
     :rename_caret,
+    :rename_anchor,
     # Currently focused item (for keyboard nav)
     :focused_id,
     # Currently hovered item (for hover effects)
@@ -470,6 +472,20 @@ defmodule ScenicWidgets.SideNav.State do
     %{state | focused_id: item_id}
   end
 
+  @doc """
+  A press on a folder row. A plain press selects the folder and opens or
+  closes it; with Ctrl or Shift held it only changes the selection, as in
+  Sublime and VS Code, so a folder added to a selection keeps its selected
+  children in view (B-040).
+  """
+  def click_group(%__MODULE__{} = state, item_id, mods) do
+    selected = select(state, item_id, mods)
+
+    if Enum.any?(normalize_mods(mods), &(&1 in [:ctrl, :shift])),
+      do: selected,
+      else: toggle_expanded(selected, item_id)
+  end
+
   @doc "Apply conventional plain, Ctrl-toggle, or Shift-range selection."
   def select(%__MODULE__{} = state, item_id, mods \\ []) do
     mods = normalize_mods(mods)
@@ -519,6 +535,11 @@ defmodule ScenicWidgets.SideNav.State do
       if content_width > frame.size.width, do: @horizontal_scrollbar_clearance, else: 0
 
     calculate_content_height(item_bounds) + clearance
+  end
+
+  @doc "How much of the view's bottom the horizontal scrollbar covers: 0 without one."
+  def bottom_clearance(%__MODULE__{scroll: scroll, frame: frame}) do
+    if scroll.content_width > frame.size.width, do: @horizontal_scrollbar_clearance, else: 0
   end
 
   @doc """

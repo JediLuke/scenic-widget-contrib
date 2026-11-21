@@ -113,6 +113,12 @@ defmodule ScenicWidgets.TextField.State do
     # {layout_key, %{line_text => wrapped_segments}} from the last projection,
     # so an edit re-wraps the lines it touched and looks the rest up.
     :wrap_memo,
+    # {layout_key, %{line_text => width}} from the last content-size pass, so
+    # an edit measures the lines it touched and looks the rest up.
+    :width_memo,
+    # {lines, text}: the document joined for the hidden semantic primitive,
+    # kept until the lines change (joining 100,000 lines takes ~50 ms).
+    :semantic_text,
     # The display column a run of vertical moves is aiming at.
     #
     # It cannot be re-derived from the cursor on each move: stepping through a
@@ -120,6 +126,13 @@ defmodule ScenicWidgets.TextField.State do
     # coming back on the next long row. Set by the first Up/Down of a run and
     # cleared by anything that moves the cursor horizontally or edits.
     :goal_display_col,
+    # Store-backed: a caret motion was forwarded to the store, so its answer
+    # must show the caret even if the caret did not move (Ctrl+End at the end
+    # after a wheel scroll). Set on forward, consumed by the next snapshot.
+    :reveal_caret_on_next_snapshot,
+    # Store-backed: absolute Up/Down targets sent to the store and not yet
+    # answered by a snapshot, oldest first (QA B-184).
+    :display_moves_in_flight,
     # MapSet of folded source-line headers (view state)
     :folds,
     # Fold header currently under the pointer in the line-number gutter.
@@ -158,12 +171,20 @@ defmodule ScenicWidgets.TextField.State do
     :text_drag,
     # {line, col} where text drag started
     :text_drag_start,
+    # The pointer's last position during a text drag, and whether an
+    # autoscroll tick is pending: a drag held still past the view's edge
+    # keeps scrolling (QA B-115).
+    :drag_pointer,
+    :drag_autoscroll,
 
     # Double-click detection
     # System.monotonic_time(:millisecond) of last click
     :last_click_time,
     # {line, col} of last click for double-click detection
     :last_click_pos,
+    # Clicks in a row on last_click_pos: 1, then 2 (word), then 3 (line).
+    # Set whenever last_click_time is set to a time.
+    :last_click_count,
 
     # Syntax/structural highlighting. `highlights` is what a highlight source
     # last published for THIS document: %{line_no => {line_text, spans}} with
@@ -325,6 +346,8 @@ defmodule ScenicWidgets.TextField.State do
       display_lines: nil,
       display_line_mapping: nil,
       wrap_memo: nil,
+      width_memo: nil,
+      semantic_text: nil,
       folds: Map.get(data, :folds, MapSet.new()) |> normalize_folds(),
       fold_hover_line: nil,
 
@@ -339,6 +362,9 @@ defmodule ScenicWidgets.TextField.State do
       # character typed replaces it. A field seeded with a guess — the word
       # under the cursor, the last thing searched for — otherwise makes you
       # notice the guess and delete it before typing what you wanted.
+      # `initial_selection: {anchor, head}` (positions `{line, col}`) selects
+      # a range instead: a Save As name with its stem selected and the
+      # extension kept. Pass `initial_cursor` at the head to match.
       selection: initial_selection(data, lines),
       max_lines: Map.get(data, :max_lines),
       cursor_blink_rate: Map.get(data, :cursor_blink_rate, 500),
@@ -506,16 +532,28 @@ defmodule ScenicWidgets.TextField.State do
   defp initial_selection(%{initial_selection: :all}, [line]) when line != "",
     do: {{1, 1}, {1, String.length(line) + 1}}
 
+  defp initial_selection(%{initial_selection: {{_, _} = anchor, {_, _} = head}}, _lines),
+    do: {anchor, head}
+
   defp initial_selection(_data, _lines), do: nil
 
-  defp parse_initial_text(%{initial_text: text}) when is_bitstring(text) do
-    String.split(text, "\n")
+  defp parse_initial_text(%{initial_text: text} = data) when is_bitstring(text) do
+    text_lines(Map.get(data, :mode, :multi_line), text)
   end
 
   defp parse_initial_text(_) do
     # Default to empty
     [""]
   end
+
+  @doc """
+  The field's lines for `text`. A one-line field keeps a newline as a
+  character of its one line (a file name may hold one, QA B-344): split, the
+  name became two lines drawn on top of each other, and editing it reached
+  only the first. `expand_tabs/2` draws such a newline as `␊`.
+  """
+  def text_lines(:single_line, text), do: [text]
+  def text_lines(_mode, text), do: String.split(text, "\n")
 
   # Accept the pre-rename store params from older callers:
   # buffer_source -> source, buffer_controller -> dispatch,
@@ -799,6 +837,14 @@ defmodule ScenicWidgets.TextField.State do
     expand_tabs_at_column(rest, col + spaces_needed, tab_width, [spaces | acc])
   end
 
+  # Only a one-line field holds a newline inside a line (`text_lines/2`).
+  # Drawn raw it breaks the line, and measured raw FontMetrics treats it as a
+  # line break, so it is drawn and measured as its Control Picture: one
+  # grapheme for one, keeping the caret and selection on the drawn text.
+  defp expand_tabs_at_column(<<"\n", rest::binary>>, col, tab_width, acc) do
+    expand_tabs_at_column(rest, col + 1, tab_width, ["␊" | acc])
+  end
+
   defp expand_tabs_at_column(<<char::utf8, rest::binary>>, col, tab_width, acc) do
     expand_tabs_at_column(rest, col + 1, tab_width, [<<char::utf8>> | acc])
   end
@@ -900,8 +946,13 @@ defmodule ScenicWidgets.TextField.State do
     # few pixels of a visual line land one line down (QA A-known-failure #3).
     content_y = click_y + scroll.offset_y - 4
 
-    # Calculate DISPLAY row from Y coordinate
-    display_line = max(1, div(max(trunc(content_y), 0), line_height) + 1)
+    # Calculate DISPLAY row from Y coordinate. A click below the text is a click
+    # on the last row: clamp BEFORE measuring X, or X is measured against the
+    # empty row under the text and every such click lands in column 1.
+    display_line =
+      (div(max(trunc(content_y), 0), line_height) + 1)
+      |> max(1)
+      |> min(ScenicWidgets.TextField.Renderer.display_row_count(state))
 
     # X is measured against the row that was actually clicked, which under word
     # wrap is a segment of a source line rather than the whole of it. Measuring
@@ -909,12 +960,30 @@ defmodule ScenicWidgets.TextField.State do
     # second visual row of a wrapped line at the column it would have had on
     # the first.
     display_text = ScenicWidgets.TextField.Renderer.display_row_text(state, display_line)
-    display_col = x_to_column(state, display_text, content_x)
+
+    display_col =
+      state
+      |> x_to_column(display_text, content_x)
+      |> hanging_column(state, display_text, display_line, content_x)
 
     ScenicWidgets.TextField.Renderer.display_to_source_cursor(
       state,
       {display_line, display_col}
     )
+  end
+
+  # A click past a row's text may land among the spaces word wrap swallowed at
+  # its break, drawn hanging off the row's end: it lands on the nearest of
+  # them, as on any character (QA B-256, B-259).
+  defp hanging_column(col, state, display_text, display_line, content_x) do
+    text_width = string_width(state, display_text)
+    last_col = ScenicWidgets.TextField.Renderer.display_row_last_col(state, display_line)
+
+    if col == String.length(display_text) + 1 and last_col > col and content_x > text_width do
+      min(col + round((content_x - text_width) / string_width(state, " ")), last_col)
+    else
+      col
+    end
   end
 
   # Convert an X coordinate to a column position within a line of text
@@ -925,13 +994,13 @@ defmodule ScenicWidgets.TextField.State do
   defp x_to_column(state, line_text, x) do
     # Walk through characters and find where the click falls
     chars = String.graphemes(line_text)
-    find_column(state, chars, x, 0, 1)
+    find_column(state, chars, x, 0, 1, 0)
   end
 
-  defp find_column(_state, [], _x, _current_x, col), do: col
+  defp find_column(_state, [], _x, _current_x, col, _cells), do: col
 
-  defp find_column(state, [char | rest], x, current_x, col) do
-    char_w = string_width(state, char)
+  defp find_column(state, [char | rest], x, current_x, col, cells) do
+    {char_w, char_cells} = grapheme_extent(state, char, cells)
     next_x = current_x + char_w
 
     # Click is within this character - check if closer to left or right edge
@@ -939,9 +1008,22 @@ defmodule ScenicWidgets.TextField.State do
       mid = current_x + char_w / 2
       if x < mid, do: col, else: col + 1
     else
-      find_column(state, rest, x, next_x, col + 1)
+      find_column(state, rest, x, next_x, col + 1, cells + char_cells)
     end
   end
+
+  # {width, cells} of one grapheme drawn `cells` cells into its row. A tab
+  # reaches only to the next stop, as expand_tabs/2 draws it; measured alone
+  # it was always a full tab_width wide, and every tab before a click pushed
+  # the caret left of the pointer.
+  defp grapheme_extent(state, "\t", cells) do
+    pad = String.duplicate(" ", cells)
+    tab = String.duplicate(" ", String.length(expand_tabs(state, pad <> "\t")) - cells)
+    {string_width(state, tab), String.length(tab)}
+  end
+
+  defp grapheme_extent(state, char, _cells),
+    do: {string_width(state, char), length(String.to_charlist(char))}
 
   @doc """
   Get the word at or near the cursor position.
@@ -1042,7 +1124,9 @@ defmodule ScenicWidgets.TextField.State do
     if word_char?(char), do: find_word_end(graphemes, pos + 1), else: pos
   end
 
-  defp word_char?(char), do: Regex.match?(~r/[\w]/, char)
+  # `u`: Unicode letters are word characters, as Ctrl+arrows treat them
+  # (QA B-082: ASCII `\w` made a double-click on `ï` select `na` of `naïve`).
+  defp word_char?(char), do: Regex.match?(~r/\w/u, char)
 
   @doc """
   Get font ascent using FontMetrics if available.
@@ -1197,6 +1281,18 @@ defmodule ScenicWidgets.TextField.State do
     scroll_y = scroll.offset_y
     scroll_x = scroll.offset_x
 
+    # A row's ink reaches below its line box: the caret starts a few pixels
+    # down (Renderer.row_top/2) and descenders hang under the baseline. Follow
+    # the cursor down far enough to show the whole row, with the half-line air
+    # update_scroll_content_size leaves under the last line, so Ctrl+End lands
+    # on the bottom of the scroll range instead of cutting the last line
+    # through its descenders (QA B-114). A one-line field centres its row.
+    # The horizontal scrollbar covers the frame's foot: clear it too (QA B-307).
+    bottom_air =
+      if state.mode == :single_line,
+        do: 0,
+        else: div(line_height, 2) + h_scrollbar_clearance(state)
+
     # Check vertical scrolling
     # scroll.offset_y is how much the content is scrolled DOWN (positive = scrolled down)
     new_scroll_y =
@@ -1205,9 +1301,10 @@ defmodule ScenicWidgets.TextField.State do
         cursor_y < scroll_y ->
           cursor_y
 
-        # Cursor is below viewport - scroll down to show it
-        cursor_y + line_height > scroll_y + viewport_height ->
-          cursor_y + line_height - viewport_height
+        # Cursor is below viewport - scroll down to show it. A view too short
+        # for the row and its air keeps the row's top in view instead.
+        cursor_y + line_height + bottom_air > scroll_y + viewport_height ->
+          min(cursor_y, cursor_y + line_height + bottom_air - viewport_height)
 
         # Cursor is visible vertically
         true ->
@@ -1216,6 +1313,7 @@ defmodule ScenicWidgets.TextField.State do
 
     # Check horizontal scrolling
     text_offset = text_x_offset(state)
+    right_air = 10 + v_scrollbar_clearance(state)
 
     new_scroll_x =
       cond do
@@ -1223,9 +1321,10 @@ defmodule ScenicWidgets.TextField.State do
         cursor_x < scroll_x ->
           cursor_x
 
-        # Cursor is right of viewport - scroll right
-        cursor_x + text_offset > scroll_x + viewport_width - 10 ->
-          cursor_x + text_offset - viewport_width + 10
+        # Cursor is right of viewport - scroll right, clear of the vertical
+        # scrollbar drawn over the frame's right edge (QA B-309)
+        cursor_x + text_offset > scroll_x + viewport_width - right_air ->
+          cursor_x + text_offset - viewport_width + right_air
 
         # Cursor is visible horizontally
         true ->
@@ -1241,6 +1340,20 @@ defmodule ScenicWidgets.TextField.State do
         vertical_scroll_offset: -new_scroll_y,
         horizontal_scroll_offset: -new_scroll_x
     }
+  end
+
+  @doc """
+  Whether the cursor's row lies wholly inside the viewport, vertically, in
+  the current layout (word wrap and folds included).
+  """
+  def cursor_on_screen?(%__MODULE__{cursor: {line, col}, frame: frame, scroll: scroll} = state) do
+    line_height = line_height(state)
+
+    {display_line, _display_col} =
+      ScenicWidgets.TextField.Renderer.source_to_display_cursor(state, {line, col})
+
+    cursor_y = (display_line - 1) * line_height
+    cursor_y >= scroll.offset_y and cursor_y + line_height <= scroll.offset_y + frame.size.height
   end
 
   @doc """
@@ -1264,17 +1377,55 @@ defmodule ScenicWidgets.TextField.State do
     on_screen? =
       cursor_y >= scroll.offset_y and cursor_y + line_height <= scroll.offset_y + viewport_height
 
-    if on_screen? do
-      ensure_cursor_visible(state)
-    else
-      max_offset = max(scroll.content_height - viewport_height, 0)
-      centered = cursor_y - viewport_height / 2 + line_height / 2
-      offset_y = centered |> max(0) |> min(max_offset)
+    state =
+      if on_screen? do
+        state
+      else
+        max_offset = max(scroll.content_height - viewport_height, 0)
+        centered = cursor_y - viewport_height / 2 + line_height / 2
+        offset_y = centered |> max(0) |> min(max_offset)
+        %{state | scroll: %{scroll | offset_y: offset_y}}
+      end
 
-      # Horizontal follow is unchanged: run the normal pass on top.
-      ensure_cursor_visible(%{state | scroll: %{scroll | offset_y: offset_y}})
+    state |> reveal_columns_centered() |> ensure_cursor_visible()
+  end
+
+  # Sideways, the same rule: a jump that leaves the cursor, or the current
+  # match starting at it, outside the visible columns brings it to the middle
+  # of the view — not 10 px from the right edge with the match cut off past
+  # it (QA B-254). Never scrolls further than the line's own end. It is the
+  # whole match that is centred: centring its start cut off one longer than
+  # half the view; one wider than the view shows its start.
+  defp reveal_columns_centered(%__MODULE__{wrap_mode: :none, cursor: {line, col}} = state) do
+    %{scroll: scroll, frame: frame} = state
+    text = get_line(state, line)
+    cursor_x = string_width(state, String.slice(text, 0, col - 1))
+    match_w = current_match_width(state)
+    end_x = cursor_x + match_w
+    view_w = frame.size.width - text_x_offset(state) - 10
+
+    if cursor_x >= scroll.offset_x and end_x <= scroll.offset_x + view_w do
+      state
+    else
+      line_end = max(string_width(state, text) + 40 - view_w, 0)
+      centred = cursor_x - max(view_w - match_w, 0) / 2
+      offset_x = centred |> max(0) |> min(line_end)
+      %{state | scroll: %{scroll | offset_x: offset_x}}
     end
   end
+
+  defp reveal_columns_centered(state), do: state
+
+  defp current_match_width(
+         %__MODULE__{search_matches: [_ | _] = matches, cursor: {line, col}} = state
+       ) do
+    case Enum.at(matches, state.search_current_index || 0) do
+      {^line, ^col, text} -> string_width(state, text)
+      _other -> 0
+    end
+  end
+
+  defp current_match_width(_state), do: 0
 
   @doc """
   Scroll the view by a delta amount.
@@ -1318,6 +1469,31 @@ defmodule ScenicWidgets.TextField.State do
 
   @scrollbar_width 10
   @scrollbar_padding 2
+
+  @doc """
+  Pixels the horizontal scrollbar covers at the bottom of the frame. It is
+  drawn over the text whenever a row is wider than the view, so the caret
+  row and the last line must stay above it (QA B-307).
+  """
+  def h_scrollbar_clearance(%__MODULE__{mode: :single_line}), do: 0
+
+  def h_scrollbar_clearance(%__MODULE__{scroll: scroll}) do
+    if Widgex.Scroll.ScrollState.scrollable_x?(scroll),
+      do: @scrollbar_width + @scrollbar_padding,
+      else: 0
+  end
+
+  @doc """
+  Pixels the vertical scrollbar covers at the frame's right edge while the
+  content is taller than the view (QA B-309).
+  """
+  def v_scrollbar_clearance(%__MODULE__{mode: :single_line}), do: 0
+
+  def v_scrollbar_clearance(%__MODULE__{scroll: scroll}) do
+    if Widgex.Scroll.ScrollState.scrollable_y?(scroll),
+      do: @scrollbar_width + @scrollbar_padding,
+      else: 0
+  end
 
   @doc """
   Check if a point is on a scrollbar thumb.
@@ -1407,6 +1583,61 @@ defmodule ScenicWidgets.TextField.State do
       end
     else
       nil
+    end
+  end
+
+  @doc """
+  Check if a point is on a scrollbar TRACK, off its thumb (QA B-227).
+  Returns `{:x | :y, :before | :after}`, the side of the thumb the point
+  is on, or nil. Coordinates are in component-local space.
+  """
+  def scrollbar_track_hit_test(%__MODULE__{} = state, {x, y}) do
+    alias Widgex.Scroll.ScrollState
+
+    scroll = state.scroll
+    gutter_offset = if state.show_line_numbers, do: state.line_number_width, else: 0
+    content_width = state.frame.size.width - gutter_offset
+    frame_height = state.frame.size.height
+
+    h_side =
+      if ScrollState.scrollable_x?(scroll) do
+        {track_x, track_length, _content, viewport} = scrollbar_track_info(state, :x)
+        track_y = frame_height - @scrollbar_width - @scrollbar_padding
+        {thumb_x_ratio, thumb_width_ratio} = ScrollState.scrollbar_thumb(scroll, :x)
+        scale = track_length / viewport
+        thumb_x = track_x + thumb_x_ratio * scale
+        thumb_width = max(thumb_width_ratio * scale, 20)
+
+        if y >= track_y and y <= track_y + @scrollbar_width,
+          do: track_side(x, track_x, track_length, thumb_x, thumb_width)
+      end
+
+    v_side =
+      if ScrollState.scrollable_y?(scroll) do
+        {track_y, track_length, _content, viewport} = scrollbar_track_info(state, :y)
+        track_x = gutter_offset + content_width - @scrollbar_width - @scrollbar_padding
+        {thumb_y_ratio, thumb_height_ratio} = ScrollState.scrollbar_thumb(scroll, :y)
+        scale = track_length / viewport
+        thumb_y = track_y + thumb_y_ratio * scale
+        thumb_height = max(thumb_height_ratio * scale, 20)
+
+        if x >= track_x and x <= track_x + @scrollbar_width,
+          do: track_side(y, track_y, track_length, thumb_y, thumb_height)
+      end
+
+    cond do
+      h_side -> {:x, h_side}
+      v_side -> {:y, v_side}
+      true -> nil
+    end
+  end
+
+  defp track_side(p, track_start, track_length, thumb_start, thumb_length) do
+    cond do
+      p < track_start or p > track_start + track_length -> nil
+      p < thumb_start -> :before
+      p > thumb_start + thumb_length -> :after
+      true -> nil
     end
   end
 

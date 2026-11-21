@@ -168,4 +168,27 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert updated.active_id == "renamed.txt"
     assert updated.expanded == state.expanded
   end
+
+  test "Ctrl or Shift on a folder row changes the selection only; a plain press opens it" do
+    # B-040: Ctrl+click on an open folder also collapsed it, hiding the
+    # children the user had just selected.
+    children = for i <- 1..2, do: %Item{id: "dir/f#{i}", title: "f#{i}", type: :page}
+    dir = %Item{id: "dir", title: "dir", type: :group, children: children}
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {200, 200}), tree: [dir]})
+
+    open = State.click_group(state, "dir", [])
+    assert MapSet.member?(open.expanded, "dir")
+
+    picked = State.select(open, "dir/f1")
+    ctrl = State.click_group(picked, "dir", [:ctrl])
+    assert MapSet.member?(ctrl.expanded, "dir")
+    assert ctrl.selected_ids == MapSet.new(["dir", "dir/f1"])
+
+    assert MapSet.member?(State.click_group(picked, "dir", [:key_left_control]).expanded, "dir")
+    assert MapSet.member?(State.click_group(picked, "dir", [:shift]).expanded, "dir")
+
+    closed = State.click_group(ctrl, "dir", [])
+    refute MapSet.member?(closed.expanded, "dir")
+    assert closed.selected_ids == MapSet.new(["dir"])
+  end
 end

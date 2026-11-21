@@ -20,9 +20,41 @@ defmodule ScenicWidgets.TextField.Wrapping do
 
       true ->
         line
-        |> String.split(" ")
+        |> words()
         |> Enum.reduce({[], ""}, &place_word(&1, &2, max_width, measure))
         |> finish()
+    end
+  end
+
+  # The indent rides on the first word. Split bare, its spaces became empty
+  # words that place_word folded into nothing: the row was drawn unindented
+  # while every source<->display map assumes the first row starts at column 0.
+  #
+  # A tab is a break point too (QA B-325), but unlike a space it is not
+  # swallowed: it stays on the end of the word before it, so every row is
+  # still a contiguous slice of the line. Words are {joiner, text}: the joiner
+  # is what sits between a word and the one before it, " " or nothing.
+  defp words(line) do
+    rest = String.trim_leading(line, " ")
+    indent = binary_part(line, 0, byte_size(line) - byte_size(rest))
+    [first | others] = String.split(rest, " ")
+
+    [{"", indent <> first} | Enum.map(others, &{" ", &1})]
+    |> Enum.flat_map(fn {joiner, word} ->
+      [head | tail] = split_after_tabs(word)
+      [{joiner, head} | Enum.map(tail, &{"", &1})]
+    end)
+  end
+
+  # "a\tb\t\tc" -> ["a\t", "b\t\t", "c"]; a leading run of tabs (an indent)
+  # rides on the word after it.
+  defp split_after_tabs(word) do
+    case Regex.split(~r/(?<=\t)(?=[^\t])/, word) do
+      [lead, next | more] ->
+        if String.trim(lead, "\t") == "", do: [lead <> next | more], else: [lead, next | more]
+
+      pieces ->
+        pieces
     end
   end
 
@@ -35,19 +67,26 @@ defmodule ScenicWidgets.TextField.Wrapping do
     end
   end
 
-  defp place_word(word, {lines, current}, max_width, measure) do
-    candidate = if current == "", do: word, else: current <> " " <> word
+  # A row's trailing tabs hang past its end, like the spaces swallowed at a
+  # break, so they do not count against the width.
+  defp place_word({joiner, word} = entry, {lines, current}, max_width, measure) do
+    candidate = if current == "", do: word, else: current <> joiner <> word
 
     cond do
-      measure.(candidate) <= max_width ->
+      measure.(String.trim_trailing(candidate, "\t")) <= max_width ->
         {lines, candidate}
 
       current != "" ->
-        place_word(word, {lines ++ [current], ""}, max_width, measure)
+        place_word(entry, {lines ++ [current], ""}, max_width, measure)
 
+      # A token wider than the row is cut between graphemes, but its trailing
+      # tabs still hang off its last row: cut with it, a tab that did not fit
+      # started the next row and pushed that row's text a tab stop right.
       true ->
-        chunks = split_graphemes(word, max_width, measure)
-        {lines ++ Enum.drop(chunks, -1), List.last(chunks, "")}
+        body = String.trim_trailing(word, "\t")
+        tabs = binary_part(word, byte_size(body), byte_size(word) - byte_size(body))
+        chunks = split_graphemes(body, max_width, measure)
+        {lines ++ Enum.drop(chunks, -1), List.last(chunks, "") <> tabs}
     end
   end
 

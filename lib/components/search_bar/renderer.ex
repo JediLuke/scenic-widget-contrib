@@ -98,6 +98,7 @@ defmodule ScenicWidgets.SearchBar.Renderer do
       graph,
       fn g ->
         g
+        |> query_box_end(widgets, state)
         |> render_widgets(drawn, state)
         |> Tooltip.add(
           tooltip_for(state.hovered, widgets, state),
@@ -149,7 +150,7 @@ defmodule ScenicWidgets.SearchBar.Renderer do
 
       w ->
         %{
-          frame: Widgex.Frame.new(%{pin: {0, 0}, size: {w.w, w.h}}),
+          frame: Widgex.Frame.new(%{pin: {0, 0}, size: {text_width(w, state), w.h}}),
           colors: field_colors(state.theme),
           font: field_font(state)
         }
@@ -197,21 +198,41 @@ defmodule ScenicWidgets.SearchBar.Renderer do
 
     %{
       id: field_id(field),
-      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {w.w, w.h}}),
+      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {text_width(w, state), w.h}}),
       initial_text: text,
+      # The caret starts after the text, or where it was in the bar this one
+      # replaces: a zoom moves nothing but sizes (QA B-163).
+      initial_cursor: initial_cursor(state.carets[field], text),
       # A bar opened on the word under the cursor shows it selected, so the
       # first thing typed replaces the guess instead of being appended to it.
-      initial_selection: if(field == :search and text != "", do: :all, else: nil),
+      initial_selection: initial_selection(state.carets[field], field, text, state),
       mode: :single_line,
       input_mode: :direct,
       show_line_numbers: false,
       placeholder: if(field == :search, do: "Find", else: "Replace"),
+      # The query's box goes on round the toggles; query_box_end/3 draws that end.
+      border_sides:
+        if(field == :search, do: [:top, :bottom, :left], else: [:top, :right, :bottom, :left]),
       focused: state.focused and state.focused_field == field,
       editable: true,
       colors: field_colors(state.theme),
       font: field_font(state)
     }
   end
+
+  # A caret carried over from the bar this one replaces, clamped: the root's
+  # copy of the text can lag a keystroke the old field already took.
+  defp initial_cursor({{1, col}, _selection}, text), do: {1, min(col, String.length(text) + 1)}
+  defp initial_cursor(nil, text), do: {1, String.length(text) + 1}
+
+  defp initial_selection({_cursor, {{1, a}, {1, h}} = selection}, _field, text, _state) do
+    if max(a, h) <= String.length(text) + 1, do: selection, else: nil
+  end
+
+  defp initial_selection({_cursor, nil}, _field, _text, _state), do: nil
+
+  defp initial_selection(nil, field, text, state),
+    do: if(field == :search and text != "" and state.query_selected, do: :all, else: nil)
 
   defp field_colors(theme) do
     %{
@@ -261,6 +282,46 @@ defmodule ScenicWidgets.SearchBar.Renderer do
 
   defp tooltip_y(%{y: y}, state) when y >= 0 do
     if y >= State.bar_height(), do: State.height(state), else: State.bar_height()
+  end
+
+  # The query's TEXT stops short of the toggles drawn inside its box, by the
+  # gap the toggles keep from each other. A TextField spanning the box took
+  # every toggle click as a click in the text, which dropped a seeded
+  # selection (QA B-045), and let a long query run on under the toggles,
+  # caret and all (B-137). The box itself, `:search_field`, is unchanged.
+  defp text_width(%{id: :search_field} = w, %State{} = state) do
+    widgets = State.widgets(state)
+    case_toggle = Enum.find(widgets, &(&1.id == {:toggle, :case_sensitive}))
+    regex_toggle = Enum.find(widgets, &(&1.id == {:toggle, :regex}))
+    gap = regex_toggle.x - (case_toggle.x + case_toggle.w)
+    max(case_toggle.x - gap - w.x, 1)
+  end
+
+  defp text_width(w, _state), do: w.w
+
+  # The query box's right-hand end, round the toggles. The TextField stops at
+  # text_width/2 and draws no right edge (`border_sides`), so this carries
+  # its fill and its top, right and bottom lines on to the box's end, lit as
+  # the field is lit.
+  defp query_box_end(graph, widgets, %State{} = state) do
+    box = Enum.find(widgets, &(&1.id == :search_field))
+    x0 = box.x + text_width(box, state)
+    x1 = box.x + box.w
+    {y0, y1} = {box.y, box.y + box.h}
+    focused? = state.focused and state.focused_field == :search
+    border = if focused?, do: state.theme.focus_border, else: state.theme.border
+
+    graph
+    |> Primitives.rect({x1 - x0, box.h}, fill: state.theme.input_background, translate: {x0, y0})
+    |> Primitives.group(
+      fn g ->
+        g
+        |> Primitives.line({{x0, y0}, {x1, y0}})
+        |> Primitives.line({{x1, y0}, {x1, y1}})
+        |> Primitives.line({{x0, y1}, {x1, y1}})
+      end,
+      stroke: {1, border}
+    )
   end
 
   defp render_widgets(graph, widgets, state) do

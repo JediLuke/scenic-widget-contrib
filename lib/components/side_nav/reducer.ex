@@ -16,6 +16,12 @@ defmodule ScenicWidgets.SideNav.Reducer do
   alias ScenicWidgets.SideNav.{State, Item}
   alias Widgex.Scroll.ScrollReducer
 
+  # The rename box has a selection when its anchor is set and is not the caret.
+  defguardp is_rename_selection(state)
+            when is_integer(:erlang.map_get(:rename_anchor, state)) and
+                   :erlang.map_get(:rename_anchor, state) !=
+                     :erlang.map_get(:rename_caret, state)
+
   @doc """
   Handle mouse click input.
   Returns {:navigate, item_id, new_state} or {:noop, new_state}
@@ -29,9 +35,10 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
       {item_id, :text} ->
         # Text clicked - set active and emit navigation event
-        new_state = state
-        |> State.set_active(item_id)
-        |> State.set_focused(item_id)
+        new_state =
+          state
+          |> State.set_active(item_id)
+          |> State.set_focused(item_id)
 
         {:navigate, item_id, new_state}
 
@@ -65,7 +72,10 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
     if current do
       case State.next_item(state, current) do
-        nil -> state  # Already at last item
+        # Already at last item
+        nil ->
+          state
+
         next_id ->
           new_state = State.set_focused(state, next_id)
           auto_scroll_to_item(new_state, next_id)
@@ -73,11 +83,31 @@ defmodule ScenicWidgets.SideNav.Reducer do
     else
       # No focus yet, focus first visible item
       case State.visible_items(state) |> List.first() do
-        nil -> state
+        nil ->
+          state
+
         first_id ->
           State.set_focused(state, first_id)
       end
     end
+  end
+
+  @doc """
+  Down / Up with modifiers: Shift extends the selection from its anchor to the
+  newly focused row, as Shift+click does (B-148).
+  """
+  def handle_key_down(%State{} = state, mods) do
+    state |> handle_key_down() |> extend_selection(mods)
+  end
+
+  def handle_key_up(%State{} = state, mods) do
+    state |> handle_key_up() |> extend_selection(mods)
+  end
+
+  defp extend_selection(%State{focused_id: nil} = state, _mods), do: state
+
+  defp extend_selection(%State{} = state, mods) do
+    if :shift in mods, do: State.select(state, state.focused_id, [:shift]), else: state
   end
 
   @doc """
@@ -88,7 +118,10 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
     if current do
       case State.prev_item(state, current) do
-        nil -> state  # Already at first item
+        # Already at first item
+        nil ->
+          state
+
         prev_id ->
           new_state = State.set_focused(state, prev_id)
           auto_scroll_to_item(new_state, prev_id)
@@ -96,7 +129,9 @@ defmodule ScenicWidgets.SideNav.Reducer do
     else
       # No focus yet, focus first visible item
       case State.visible_items(state) |> List.first() do
-        nil -> state
+        nil ->
+          state
+
         first_id ->
           State.set_focused(state, first_id)
       end
@@ -119,6 +154,7 @@ defmodule ScenicWidgets.SideNav.Reducer do
         if MapSet.member?(state.expanded, current) do
           # Already expanded, move to first child
           children = Item.get_children(item)
+
           if length(children) > 0 do
             first_child_id = Item.get_id(List.first(children))
             new_state = State.set_focused(state, first_child_id)
@@ -156,7 +192,10 @@ defmodule ScenicWidgets.SideNav.Reducer do
       else
         # Move to parent
         case find_parent(state.tree, current) do
-          nil -> state  # Already at root level
+          # Already at root level
+          nil ->
+            state
+
           parent_id ->
             new_state = State.set_focused(state, parent_id)
             auto_scroll_to_item(new_state, parent_id)
@@ -187,7 +226,9 @@ defmodule ScenicWidgets.SideNav.Reducer do
   """
   def handle_key_home(%State{} = state) do
     case State.visible_items(state) |> List.first() do
-      nil -> state
+      nil ->
+        state
+
       first_id ->
         new_state = State.set_focused(state, first_id)
         auto_scroll_to_item(new_state, first_id)
@@ -199,10 +240,48 @@ defmodule ScenicWidgets.SideNav.Reducer do
   """
   def handle_key_end(%State{} = state) do
     case State.visible_items(state) |> List.last() do
-      nil -> state
+      nil ->
+        state
+
       last_id ->
         new_state = State.set_focused(state, last_id)
         auto_scroll_to_item(new_state, last_id)
+    end
+  end
+
+  @doc """
+  Handle PageDown - move focus a page of rows down, stopping at the last row.
+  """
+  def handle_key_page_down(%State{} = state) do
+    move_focus_by(state, page_rows(state))
+  end
+
+  @doc """
+  Handle PageUp - move focus a page of rows up, stopping at the first row.
+  """
+  def handle_key_page_up(%State{} = state) do
+    move_focus_by(state, -page_rows(state))
+  end
+
+  # A page keeps one row of context, as an editor's PageDown does.
+  defp page_rows(%State{} = state) do
+    max(1, trunc(state.scroll.viewport_height / state.theme.item_height) - 1)
+  end
+
+  defp move_focus_by(%State{} = state, delta) do
+    case State.visible_items(state) do
+      [] ->
+        state
+
+      ids ->
+        target =
+          case Enum.find_index(ids, &(&1 == (state.focused_id || state.active_id))) do
+            # No focus yet: start from the top, as Down does.
+            nil -> List.first(ids)
+            index -> Enum.at(ids, min(max(index + delta, 0), length(ids) - 1))
+          end
+
+        state |> State.set_focused(target) |> auto_scroll_to_item(target)
     end
   end
 
@@ -288,14 +367,80 @@ defmodule ScenicWidgets.SideNav.Reducer do
   """
   def start_rename(%State{} = state, item_id) do
     name = Path.basename(item_id)
-    %{state | renaming_id: item_id, rename_value: name, rename_caret: String.length(name)}
+
+    %{
+      state
+      | renaming_id: item_id,
+        rename_value: name,
+        rename_caret: String.length(name),
+        rename_anchor: nil
+    }
+  end
+
+  @doc """
+  Scroll the tree sideways, if need be, so the label of the row being renamed
+  is in the pane with room for its box. A long name further down can have the
+  tree scrolled so far right that the label, and the box drawn over it, were
+  off the pane's left edge, and the new name was typed blind; a row deep
+  enough started its box past half the pane (QA B-378). Like VS Code, the
+  label is brought to where a top-level name sits.
+  """
+  def show_rename_label(%State{scroll: scroll, theme: theme} = state, item_id) do
+    %{depth: depth} = Map.fetch!(state.item_bounds, item_id)
+    left = theme.padding_left + depth * theme.indent + theme.chevron_size + theme.chevron_margin
+    shown_at = left - scroll.offset_x
+
+    if shown_at >= 0 and shown_at <= state.frame.size.width / 2 do
+      state
+    else
+      %{state | scroll: ScrollReducer.scroll_to(scroll, depth * theme.indent, scroll.offset_y)}
+    end
+  end
+
+  @doc """
+  Select the whole name (Ctrl+A), so the next edit replaces it.
+
+  The selection runs from the anchor to the caret; any edit consumes it and
+  any caret move drops it. An empty name has nothing to select.
+  """
+  def rename_select_all(%State{rename_value: ""} = state), do: %{state | rename_anchor: nil}
+
+  def rename_select_all(%State{rename_value: value} = state),
+    do: %{state | rename_anchor: 0, rename_caret: String.length(value)}
+
+  @doc """
+  Select the word around grapheme `index` (a double-click), by the one-line
+  TextField's double-click rule: a run of word characters (`\\w`), so in
+  `notes.txt` it is `notes`. The caret goes to the word's start, as the
+  TextField's does. Off a word (a space, past the end) the caret just moves
+  there (QA B-203).
+  """
+  def rename_select_word(%State{rename_value: value} = state, index) do
+    graphemes = String.graphemes(value)
+    word? = &(is_binary(&1) and Regex.match?(~r/\w/u, &1))
+
+    at =
+      cond do
+        word?.(Enum.at(graphemes, index)) -> index
+        index > 0 and word?.(Enum.at(graphemes, index - 1)) -> index - 1
+        true -> nil
+      end
+
+    if at do
+      from = rename_skip_left(at, graphemes, word?)
+      to = rename_skip_right(at, graphemes, word?)
+      %{state | rename_anchor: to, rename_caret: from}
+    else
+      rename_move(state, {:at, index})
+    end
   end
 
   @doc """
   Insert `text` at the caret and leave the caret after what was inserted.
+  A selection is replaced by `text`.
   """
-  def rename_insert(%State{rename_value: value, rename_caret: caret} = state, text)
-      when is_binary(text) do
+  def rename_insert(%State{} = state, text) when is_binary(text) do
+    %State{rename_value: value, rename_caret: caret} = state = delete_rename_selection(state)
     {before_caret, after_caret} = split_rename(value, caret)
 
     %{
@@ -307,7 +452,11 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
   @doc """
   Delete the grapheme before the caret. At the start of the name, a no-op.
+  A selection is deleted instead.
   """
+  def rename_backspace(%State{} = state) when is_rename_selection(state),
+    do: delete_rename_selection(state)
+
   def rename_backspace(%State{rename_caret: 0} = state), do: state
 
   def rename_backspace(%State{rename_value: value, rename_caret: caret} = state) do
@@ -322,30 +471,165 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
   @doc """
   Delete the grapheme at the caret. At the end of the name, a no-op.
+  A selection is deleted instead.
   """
+  def rename_delete(%State{} = state) when is_rename_selection(state),
+    do: delete_rename_selection(state)
+
   def rename_delete(%State{rename_value: value, rename_caret: caret} = state) do
     {before_caret, after_caret} = split_rename(value, caret)
     %{state | rename_value: before_caret <> String.slice(after_caret, 1..-1//1)}
   end
 
-  @doc "Move the caret one grapheme left, stopping at the start of the name."
-  def rename_caret_left(%State{rename_caret: caret} = state),
-    do: %{state | rename_caret: max(caret - 1, 0)}
+  @doc """
+  Delete the word before (`:word_left`, Ctrl+Backspace) or after
+  (`:word_right`, Ctrl+Delete) the caret, by the same word rule as Ctrl+← / →.
+  A selection is deleted instead.
+  """
+  def rename_delete_word(%State{} = state, _motion) when is_rename_selection(state),
+    do: delete_rename_selection(state)
 
-  @doc "Move the caret one grapheme right, stopping at the end of the name."
+  def rename_delete_word(%State{} = state, motion) when motion in [:word_left, :word_right] do
+    case rename_select_to(state, motion) do
+      selected when is_rename_selection(selected) -> delete_rename_selection(selected)
+      _at_the_edge -> state
+    end
+  end
+
+  @doc """
+  Move the caret one grapheme left, stopping at the start of the name.
+  With a selection, the caret goes to its start instead.
+  """
+  def rename_caret_left(%State{} = state) when is_rename_selection(state),
+    do: %{state | rename_caret: rename_selection_start(state), rename_anchor: nil}
+
+  def rename_caret_left(%State{rename_caret: caret} = state),
+    do: %{state | rename_caret: max(caret - 1, 0), rename_anchor: nil}
+
+  @doc """
+  Move the caret one grapheme right, stopping at the end of the name.
+  With a selection, the caret goes to its end instead.
+  """
+  def rename_caret_right(%State{} = state) when is_rename_selection(state),
+    do: %{state | rename_caret: rename_selection_end(state), rename_anchor: nil}
+
   def rename_caret_right(%State{rename_value: value, rename_caret: caret} = state),
-    do: %{state | rename_caret: min(caret + 1, String.length(value))}
+    do: %{state | rename_caret: min(caret + 1, String.length(value)), rename_anchor: nil}
 
   @doc "Move the caret to the start of the name."
-  def rename_caret_home(%State{} = state), do: %{state | rename_caret: 0}
+  def rename_caret_home(%State{} = state), do: %{state | rename_caret: 0, rename_anchor: nil}
 
   @doc "Move the caret to the end of the name."
   def rename_caret_end(%State{rename_value: value} = state),
-    do: %{state | rename_caret: String.length(value)}
+    do: %{state | rename_caret: String.length(value), rename_anchor: nil}
+
+  @doc """
+  Move the caret by `motion` (`:left`, `:right`, `:home`, `:end`, `:word_left`,
+  `:word_right`, or `{:at, index}` for a click), dropping any selection. A word
+  move steps from the caret.
+  """
+  def rename_move(%State{} = state, :left), do: rename_caret_left(state)
+  def rename_move(%State{} = state, :right), do: rename_caret_right(state)
+  def rename_move(%State{} = state, :home), do: rename_caret_home(state)
+  def rename_move(%State{} = state, :end), do: rename_caret_end(state)
+
+  def rename_move(%State{} = state, {:at, index}),
+    do: %{state | rename_caret: index, rename_anchor: nil}
+
+  def rename_move(%State{} = state, motion) when motion in [:word_left, :word_right],
+    do: %{state | rename_caret: rename_target(state, motion), rename_anchor: nil}
+
+  @doc """
+  Move the caret by `motion` and select what it passed over (Shift held).
+  The selection keeps the end it started from; with none, it starts at the
+  caret. Moving back onto the anchor leaves nothing selected.
+  """
+  def rename_select_to(%State{rename_caret: caret} = state, motion) do
+    anchor = if is_rename_selection(state), do: state.rename_anchor, else: caret
+    target = rename_target(state, motion)
+
+    # An anchor left on the caret would come back as a selection as soon as
+    # Backspace moved the caret off it.
+    %{state | rename_anchor: if(target == anchor, do: nil, else: anchor), rename_caret: target}
+  end
+
+  @doc "The selected grapheme range `{start, end}`, or nil when nothing is selected."
+  def rename_selection(%State{} = state) when is_rename_selection(state),
+    do: {rename_selection_start(state), rename_selection_end(state)}
+
+  def rename_selection(%State{}), do: nil
+
+  @doc "The selected part of the name, or nil when nothing is selected."
+  def rename_selected_text(%State{rename_value: value} = state) when is_rename_selection(state) do
+    from = rename_selection_start(state)
+    String.slice(value, from, rename_selection_end(state) - from)
+  end
+
+  def rename_selected_text(%State{}), do: nil
+
+  defp rename_target(%State{rename_caret: caret}, :left), do: max(caret - 1, 0)
+
+  defp rename_target(%State{rename_value: value, rename_caret: caret}, :right),
+    do: min(caret + 1, String.length(value))
+
+  defp rename_target(%State{}, {:at, index}), do: index
+  defp rename_target(%State{}, :home), do: 0
+  defp rename_target(%State{rename_value: value}, :end), do: String.length(value)
+
+  # Words are the one-line TextField's (find, replace, Save As): skip a run of
+  # spaces, then a run of anything else, so every one-line field steps alike.
+  defp rename_target(%State{rename_value: value, rename_caret: caret}, :word_left) do
+    graphemes = String.graphemes(value)
+
+    caret
+    |> rename_skip_left(graphemes, &(&1 == " "))
+    |> rename_skip_left(graphemes, &(&1 != " "))
+  end
+
+  defp rename_target(%State{rename_value: value, rename_caret: caret}, :word_right) do
+    graphemes = String.graphemes(value)
+
+    caret
+    |> rename_skip_right(graphemes, &(&1 != " "))
+    |> rename_skip_right(graphemes, &(&1 == " "))
+  end
+
+  defp rename_skip_left(caret, graphemes, condition) do
+    if caret > 0 and condition.(Enum.at(graphemes, caret - 1)),
+      do: rename_skip_left(caret - 1, graphemes, condition),
+      else: caret
+  end
+
+  defp rename_skip_right(caret, graphemes, condition) do
+    if caret < length(graphemes) and condition.(Enum.at(graphemes, caret)),
+      do: rename_skip_right(caret + 1, graphemes, condition),
+      else: caret
+  end
 
   defp split_rename(value, caret) do
     {String.slice(value, 0, caret), String.slice(value, caret..-1//1)}
   end
+
+  defp rename_selection_start(%State{rename_anchor: anchor, rename_caret: caret}),
+    do: min(anchor, caret)
+
+  defp rename_selection_end(%State{rename_anchor: anchor, rename_caret: caret}),
+    do: max(anchor, caret)
+
+  defp delete_rename_selection(%State{rename_value: value} = state)
+       when is_rename_selection(state) do
+    from = rename_selection_start(state)
+    to = rename_selection_end(state)
+
+    %{
+      state
+      | rename_value: String.slice(value, 0, from) <> String.slice(value, to..-1//1),
+        rename_caret: from,
+        rename_anchor: nil
+    }
+  end
+
+  defp delete_rename_selection(%State{} = state), do: %{state | rename_anchor: nil}
 
   # Private helpers
 
@@ -355,10 +639,13 @@ defmodule ScenicWidgets.SideNav.Reducer do
         state
 
       bounds ->
-        # Use scroll_to_show to make item visible with small margin
-        rect = {bounds.x, bounds.y, bounds.width, bounds.height}
+        # Use scroll_to_show to make item visible with small margin. Only the
+        # row's height matters: its bounds are wider than a narrow pane, so
+        # showing the whole row pushed the tree sideways on every Down. The
+        # horizontal scrollbar is drawn over the view's bottom: clear it too.
+        rect = {bounds.x, bounds.y, bounds.width, bounds.height + State.bottom_clearance(state)}
         new_scroll = scroll_to_show(state.scroll, rect, 4)
-        %{state | scroll: new_scroll}
+        %{state | scroll: %{new_scroll | offset_x: state.scroll.offset_x}}
     end
   end
 

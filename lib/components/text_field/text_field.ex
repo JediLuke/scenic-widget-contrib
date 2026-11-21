@@ -154,6 +154,9 @@ defmodule ScenicWidgets.TextField do
   alias ScenicWidgets.TextField.{State, Renderer, Reducer}
   alias Scenic.Graph
 
+  # How often a drag held past the view's edge scrolls on (QA B-115).
+  @drag_autoscroll_ms 50
+
   # ===== VALIDATION =====
 
   @doc """
@@ -233,6 +236,14 @@ defmodule ScenicWidgets.TextField do
     # it; document or layout changes invalidate it through its cache key.
     state = Renderer.prepare_display_cache(state)
 
+    # A field created with its caret placed (a find bar re-created after a
+    # zoom, its caret after the query) shows that caret: a long query was
+    # drawn from its start, the caret out of sight past the end (QA B-144).
+    state =
+      if state.input_mode == :direct and Map.has_key?(data, :initial_cursor),
+        do: State.ensure_cursor_visible(state),
+        else: state
+
     # Render initial graph
     graph = Renderer.initial_render(Graph.build(), state)
 
@@ -291,16 +302,20 @@ defmodule ScenicWidgets.TextField do
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
     # door input comes through, means every clause below can say [:ctrl] and be
     # right on both platforms — rather than every clause having to say "or the
-    # other one" and one of them eventually forgetting to.
-    input = normalize_modifiers(input)
+    # other one" and one of them eventually forgetting to. Keypad Enter is
+    # renamed to Enter at the same door, for the same reason.
+    input = input |> normalize_key() |> normalize_modifiers()
 
     # CRITICAL: Only process keyboard input if focused AND editable
     # This prevents unfocused/read-only TextFields from stealing input
     # (e.g., buffer pane shouldn't receive input when search bar is open,
     #  read-only HyperCards shouldn't capture keyboard input)
     case input do
+      # The y bound too: a right-click on a tab above the gutter opened this
+      # menu half under the tab bar, and it ate the next click (QA B-083).
       {:cursor_button, {:btn_right, 1, _mods, {x, y}}}
-      when state.show_line_numbers == true and x >= 0 and x <= state.line_number_width ->
+      when state.show_line_numbers == true and x >= 0 and x <= state.line_number_width and
+             y >= 0 and y <= state.frame.size.height ->
         update_scene(scene, state, %{
           state
           | gutter_menu: %{
@@ -354,7 +369,12 @@ defmodule ScenicWidgets.TextField do
       {:key, {:key_esc, 1, _mods}} when not is_nil(state.gutter_menu) ->
         update_scene(scene, state, %{state | gutter_menu: nil})
 
-      {:cursor_pos, {x, y}} when state.show_line_numbers == true ->
+      # Not during a drag: the fold hover keeps the pointer moves it takes,
+      # so a drag-select into the gutter stopped following the pointer beside
+      # any foldable line (QA B-087).
+      {:cursor_pos, {x, y}}
+      when state.show_line_numbers == true and state.text_drag != true and
+             is_nil(state.scrollbar_drag) ->
         handle_fold_hover(input, scene, state, x, y)
 
       {:cursor_button, {:btn_left, 1, _mods, {x, y}}}
@@ -362,7 +382,9 @@ defmodule ScenicWidgets.TextField do
         # Scenic has already transformed pointer coordinates into the
         # component's local space. Subtracting frame.pin here made gutter
         # controls work only when the TextField happened to sit at {0, 0}.
-        if x >= 0 and x <= state.line_number_width do
+        # The y bound too: a click on the first tab's left edge folded the
+        # document's top line (QA B-084).
+        if x <= state.line_number_width and point_in_frame?(state.frame, x, y) do
           local_y = y + state.scroll.offset_y
           display_line = max(1, div(max(trunc(local_y), 0), State.line_height(state)) + 1)
           source_line = Renderer.display_to_source_line(state, display_line)
@@ -372,7 +394,7 @@ defmodule ScenicWidgets.TextField do
               send_parent_event(scene, event)
               new_state = Reducer.update_scroll_content_size(new_state)
               maybe_persist_view(state, new_state)
-              update_scene(scene, state, new_state)
+              update_scene(scene, state, move_caret_out_of_folds(new_state))
 
             {:noop, _} ->
               {:noreply, scene}
@@ -406,23 +428,80 @@ defmodule ScenicWidgets.TextField do
       # beside a sidebar) would BOTH scroll on a single wheel event.
       {:cursor_scroll, {{_dx, _dy}, {x, y}}} ->
         if point_in_frame?(state.frame, x, y) and not point_in_overlay?(state, {x, y}) do
-          input = coalesce_scroll_input(input, state.frame)
-          do_handle_input(input, scene)
+          {:cursor_scroll, {_delta, position}} = input = coalesce_scroll_input(input, state.frame)
+          input |> do_handle_input(scene) |> drag_follows_scroll(position)
         else
           {:noreply, scene}
         end
 
       {:cursor_scroll, {_dx, _dy, x, y}} ->
         if point_in_frame?(state.frame, x, y) and not point_in_overlay?(state, {x, y}) do
-          do_handle_input(input, scene)
+          input |> do_handle_input(scene) |> drag_follows_scroll({x, y})
         else
           {:noreply, scene}
         end
+
+      {:cursor_pos, position} when not is_nil(state.scrollbar_drag) ->
+        do_handle_input({:cursor_pos, newest_drag_position(position)}, scene)
+
+      # A drag held still past the view's edge keeps scrolling (QA B-115).
+      # The drag clause maps the pointer through the CURRENT scroll, so the
+      # same position replayed after a scroll lands further on: a tick that
+      # replays it is the autoscroll. The selection's end follows only the
+      # newest pointer position, so queued moves are drained as for a thumb
+      # drag: in a 100,000-line file each took ~90 ms, and a one-second drag
+      # went on selecting for five seconds after the release (QA B-351).
+      {:cursor_pos, pointer} when state.text_drag == true ->
+        {x, y} = position = newest_drag_position(pointer)
+        input = {:cursor_pos, position}
+        outside? = past_text_edge?(state, x, y)
+
+        if outside? and state.drag_autoscroll != true,
+          do: Process.send_after(self(), :drag_autoscroll, @drag_autoscroll_ms)
+
+        state = %{
+          state
+          | drag_pointer: position,
+            drag_autoscroll: state.drag_autoscroll == true or outside?
+        }
+
+        do_handle_input(input, assign(scene, state: state))
 
       # Mouse input - always process (for clicks)
       # But don't allow gaining focus if not editable
       _ ->
         do_handle_input(input, scene)
+    end
+  end
+
+  # The wheel moves the text under a still pointer, and a drag-select's end is
+  # mapped from a pointer move: replay the pointer so the selection follows the
+  # scroll, as it would a move (QA B-315).
+  defp drag_follows_scroll({:noreply, scene}, position) do
+    if scene.assigns.state.text_drag == true,
+      do: do_handle_input({:cursor_pos, position}, scene),
+      else: {:noreply, scene}
+  end
+
+  # A thumb drag sets the offset from where the drag started, so only the
+  # pointer's newest position matters. In a 100,000-line file each step took
+  # ~0.3 s to draw, and a half-second drag arrived four seconds late (QA
+  # B-120). Only the moves queued AHEAD of any other message are skipped: a
+  # move made after the button came up must not reach the drag.
+  defp newest_drag_position(position) do
+    {:messages, queued} = Process.info(self(), :messages)
+
+    queued
+    |> Enum.take_while(&match?({:_input, {:cursor_pos, _}, _raw, _id}, &1))
+    |> length()
+    |> take_drag_positions(position)
+  end
+
+  defp take_drag_positions(0, position), do: position
+
+  defp take_drag_positions(count, _position) do
+    receive do
+      {:_input, {:cursor_pos, newer}, _raw, _id} -> take_drag_positions(count - 1, newer)
     end
   end
 
@@ -438,6 +517,13 @@ defmodule ScenicWidgets.TextField do
   # be subtracted or included here.
   defp point_in_frame?(%{size: %{width: w, height: h}}, x, y) do
     x >= 0 and x <= w and y >= 0 and y <= h
+  end
+
+  # Past the view's edge, for a held drag: outside the frame, or left of the
+  # text (the gutter). With no pane beside it the frame's left edge is the
+  # window's, so the pointer can't get further left (QA B-164).
+  defp past_text_edge?(state, x, y) do
+    not point_in_frame?(state.frame, x, y) or x < State.text_x_offset(state)
   end
 
   # Scenic delivers requested input as ordinary process messages. A high-rate
@@ -471,6 +557,13 @@ defmodule ScenicWidgets.TextField do
       0 -> {dx, dy, position}
     end
   end
+
+  # The driver names the keypad's Enter :key_kpenter and sends no codepoint
+  # with it; to a person it is Enter.
+  defp normalize_key({:key, {:key_kpenter, action, mods}}),
+    do: {:key, {:key_enter, action, mods}}
+
+  defp normalize_key(input), do: input
 
   defp normalize_modifiers({:key, {key, action, mods}}),
     do: {:key, {key, action, ScenicWidgets.PrimaryModifier.normalize(mods)}}
@@ -559,7 +652,8 @@ defmodule ScenicWidgets.TextField do
       # absolute position.
       {:display_move, goal, buffer_action} ->
         if state.dispatch, do: GenServer.cast(state.dispatch, {:action, [buffer_action]})
-        update_scene(scene, state, %{state | goal_display_col: goal})
+
+        update_scene(scene, state, Reducer.begin_display_move(state, goal))
 
       {:goto_line_requested, id} ->
         # Emit goto_line_requested event to parent scene (Ctrl+G)
@@ -578,7 +672,7 @@ defmodule ScenicWidgets.TextField do
         end
 
         # Wait for buffer broadcast to update
-        {:noreply, scene}
+        {:noreply, assign(scene, state: mark_caret_motion(state, action))}
     end
   end
 
@@ -603,10 +697,14 @@ defmodule ScenicWidgets.TextField do
             clipboard_error(scene, :copy, reason)
         end
 
+      # A cut is an edit too: a parent that follows the field through
+      # :text_changed (the find bar's search, the Save As name) kept the text
+      # from before the cut (QA B-159).
       {:event, {:clipboard_cut, _id, text}, new_state} ->
         case clipboard_copy(text) do
           :ok ->
             send_parent_event(scene, {:clipboard_cut, state.id, text})
+            send_parent_event(scene, {:text_changed, state.id, State.get_text(new_state)})
             update_scene(scene, state, new_state)
 
           {:error, reason} ->
@@ -641,6 +739,7 @@ defmodule ScenicWidgets.TextField do
   """
   def handle_put({:action, action}, scene) do
     state = scene.assigns.state
+    action = host_fold_target(state, action)
 
     if fold_action?(action) do
       case Reducer.process_action(state, action) do
@@ -650,13 +749,14 @@ defmodule ScenicWidgets.TextField do
         {:event, event_data, new_state} ->
           send_parent_event(scene, event_data)
           maybe_persist_view(state, new_state)
+          new_state = move_caret_out_of_folds(new_state)
           update_scene(scene, state, Reducer.update_scroll_content_size(new_state))
       end
     else
       if state.input_mode == :store_backed and state.dispatch do
         # Forward action to the store - the published snapshot updates us
         GenServer.cast(state.dispatch, {:action, [action]})
-        {:noreply, scene}
+        {:noreply, assign(scene, state: mark_caret_motion(state, action))}
       else
         # Direct mode - process locally
         case Reducer.process_action(state, action) do
@@ -670,6 +770,29 @@ defmodule ScenicWidgets.TextField do
       end
     end
   end
+
+  # A caret motion forwarded to the store: its answer must show the caret even
+  # when the caret did not move (Ctrl+End at the end, Right at the end of the
+  # file, after the view was wheel-scrolled away). Sublime shows the caret on
+  # every motion command. QA B-126.
+  defp mark_caret_motion(state, action) do
+    if caret_motion?(action), do: %{state | reveal_caret_on_next_snapshot: true}, else: state
+  end
+
+  defp caret_motion?(action) when is_tuple(action),
+    do: elem(action, 0) in [:move_cursor, :select_to, :select_text]
+
+  defp caret_motion?(_action), do: false
+
+  # The host's Toggle Fold names the caret's line: from a block's body it
+  # folds that block, as the command says (QA B-191). Gutter clicks name an
+  # exact row and go to the Reducer directly.
+  defp host_fold_target(state, {:toggle_fold, line}) when is_integer(line),
+    do:
+      {:toggle_fold,
+       ScenicWidgets.TextField.Folding.enclosing_header(state.lines, state.folds, line)}
+
+  defp host_fold_target(_state, action), do: action
 
   defp fold_action?({:toggle_fold, line}) when is_integer(line), do: true
   defp fold_action?({:fold_to_level, level}) when level in 1..5, do: true
@@ -712,13 +835,38 @@ defmodule ScenicWidgets.TextField do
       {:event, event, new_state} ->
         send_parent_event(scene, event)
         maybe_persist_view(state, new_state)
+        new_state = move_caret_out_of_folds(new_state)
         update_scene(scene, state, Reducer.update_scroll_content_size(new_state))
+    end
+  end
+
+  # A fold that hides the caret's line moves the caret to the end of the
+  # fold's header, as Sublime does: left inside, it was drawn on line 1 and
+  # Down moved it from the hidden line, up into another block (QA B-189).
+  # Store-backed, the store owns the caret: the move goes after the folds
+  # (maybe_persist_view) to the same process, so it sees them first.
+  defp move_caret_out_of_folds(state) do
+    {line, _col} = state.cursor
+
+    case ScenicWidgets.TextField.Folding.hiding_header(state.lines, state.folds, line) do
+      nil ->
+        state
+
+      header ->
+        cursor = {header, String.length(Enum.at(state.lines, header - 1)) + 1}
+
+        if state.input_mode == :store_backed and state.dispatch do
+          GenServer.cast(state.dispatch, {:action, [{:set_cursor, cursor}]})
+          state
+        else
+          %{state | cursor: cursor, selection: nil}
+        end
     end
   end
 
   defp handle_fold_hover(input, scene, state, x, y) do
     hover_line =
-      if x >= 0 and x <= state.line_number_width do
+      if x <= state.line_number_width and point_in_frame?(state.frame, x, y) do
         local_y = y + state.scroll.offset_y
         display_line = max(1, div(max(trunc(local_y), 0), State.line_height(state)) + 1)
         source_line = Renderer.display_to_source_line(state, display_line)
@@ -756,7 +904,7 @@ defmodule ScenicWidgets.TextField do
 
   def handle_put(text, scene) when is_bitstring(text) do
     # Text replacement - also move cursor to end of text
-    lines = String.split(text, "\n")
+    lines = State.text_lines(scene.assigns.state.mode, text)
     last_line = length(lines)
     last_col = String.length(List.last(lines) || "") + 1
 
@@ -831,6 +979,14 @@ defmodule ScenicWidgets.TextField do
   def handle_put({:update_settings, settings}, scene) when is_map(settings) do
     old_state = scene.assigns.state
 
+    # A setting that reflows the text (word wrap, font, tab width, a new
+    # frame) moves the caret's row. A caret the user could see must stay in
+    # sight: turning wrap on added a row per long line above it and pushed it
+    # below the view. A caret scrolled away on purpose stays away, and a
+    # caret still on screen is left alone: hosts resend settings on renders
+    # that change nothing, and those must not nudge the view.
+    caret_was_on_screen? = State.cursor_on_screen?(old_state)
+
     new_state =
       Enum.reduce(
         [
@@ -869,10 +1025,17 @@ defmodule ScenicWidgets.TextField do
       |> State.recalculate_line_number_width()
       |> State.recalculate_scroll_viewport()
       |> Reducer.update_scroll_content_size()
+      |> Renderer.prepare_display_cache()
+
+    new_state =
+      if caret_was_on_screen? and not State.cursor_on_screen?(new_state),
+        do: State.ensure_cursor_visible(new_state),
+        else: new_state
+
+    new_state =
+      new_state
       |> Map.put(:render_window, nil)
       |> State.advance_render_window()
-
-    new_state = Renderer.prepare_display_cache(new_state)
 
     graph = Renderer.initial_render(Scenic.Graph.build(), new_state)
 
@@ -941,6 +1104,19 @@ defmodule ScenicWidgets.TextField do
     update_scene(scene, state, new_state)
   end
 
+  # Released, or back inside the view: the tick stops (QA B-115).
+  def handle_info(:drag_autoscroll, scene) do
+    state = scene.assigns.state
+    {x, y} = pointer = state.drag_pointer
+
+    if state.text_drag == true and past_text_edge?(state, x, y) do
+      Process.send_after(self(), :drag_autoscroll, @drag_autoscroll_ms)
+      do_handle_input({:cursor_pos, pointer}, scene)
+    else
+      {:noreply, assign(scene, state: %{state | drag_autoscroll: false})}
+    end
+  end
+
   # ===== CURSOR BLINK TIMER =====
 
   @doc """
@@ -984,9 +1160,21 @@ defmodule ScenicWidgets.TextField do
 
   def handle_info({{Scenic.PubSub, :data}, {source, buf_state, _ts}}, scene) do
     if source == scene.assigns.state.source do
-      handle_info({:buf_state_changes, buf_state}, scene)
+      handle_info({:buf_state_changes, newest_buf_state(source, buf_state)}, scene)
     else
       {:noreply, scene}
+    end
+  end
+
+  # Each snapshot is the whole document. A big file takes the pane longer to
+  # draw than the user takes to type the next key, so drawing every queued
+  # snapshot in turn left the screen further behind with each key (QA B-113).
+  # Only the newest describes what the user should see.
+  defp newest_buf_state(source, buf_state) do
+    receive do
+      {{Scenic.PubSub, :data}, {^source, newer, _ts}} -> newest_buf_state(source, newer)
+    after
+      0 -> buf_state
     end
   end
 
@@ -1010,6 +1198,11 @@ defmodule ScenicWidgets.TextField do
           %{line: l, col: c} -> {l, c}
           _ -> state.cursor
         end
+
+      # An answer to an earlier Up/Down of a fast run must not pull the caret
+      # back behind the moves still on their way (QA B-184).
+      {cursor, display_moves_in_flight} =
+        Reducer.settle_display_moves(state.display_moves_in_flight, cursor)
 
       # Convert selection from buffer format %{start: ..., end: ...} to TextField format {{line, col}, {line, col}}.
       # Buffer mutators may store selection in two different map formats:
@@ -1038,11 +1231,20 @@ defmodule ScenicWidgets.TextField do
       new_search_matches = Map.get(buf_state, :search_matches, state.search_matches)
       new_search_index = Map.get(buf_state, :search_current_index, state.search_current_index)
 
+      # Each snapshot brings its own copy of the lines. Equal text keeps the
+      # copy already held: the display cache's key and every old-vs-new check
+      # in the render compare lines, and two copies of a 100,000-line file
+      # compare element by element (~1.4 ms) where one compares by pointer.
+      # A drag held past the view's edge scrolled at half speed (QA B-352).
+      lines_changed? = state.lines != buf_state.data
+      lines = if lines_changed?, do: buf_state.data, else: state.lines
+
       # Update local state from buffer
       new_state = %{
         state
-        | lines: buf_state.data,
+        | lines: lines,
           cursor: cursor,
+          display_moves_in_flight: display_moves_in_flight,
           selection: selection,
           search_query: new_search_query,
           search_matches: new_search_matches,
@@ -1051,15 +1253,50 @@ defmodule ScenicWidgets.TextField do
 
       pane_view = Map.get(buf_state, :pane_view, %{})
       incoming_folds = Map.get(pane_view, :folds, MapSet.to_list(state.folds || MapSet.new()))
-      new_state = %{new_state | folds: MapSet.new(incoming_folds)}
       incoming_uuid = Map.get(buf_state, :uuid)
       buffer_switched? = is_binary(incoming_uuid) and incoming_uuid != state.buffer_id
+
+      # The store keeps folds by line number. An edit in this document that
+      # adds or removes lines moves the folded blocks below it, so the folds
+      # move with them, from this widget's own (newest) set (QA B-179).
+      folds_follow_edit? =
+        not buffer_switched? and state.folds not in [nil, MapSet.new()] and
+          length(buf_state.data) != length(state.lines)
+
+      new_folds =
+        if folds_follow_edit?,
+          do:
+            ScenicWidgets.TextField.Folding.shift_after_edit(
+              state.folds,
+              state.lines,
+              buf_state.data
+            ),
+          else: MapSet.new(incoming_folds)
+
       cursor_or_content_changed? = cursor != state.cursor or buf_state.data != state.lines
+
+      # An edit or a jump that leaves the caret on a line a fold hides (Enter
+      # at the end of a folded header puts the new line inside the fold) opens
+      # that fold, as typing at a fold does in Sublime: the caret is never
+      # hidden (QA B-185). Only on a change: a fold-to-level that covers a
+      # resting caret stays folded until the caret moves.
+      revealed_folds =
+        if cursor_or_content_changed? and not buffer_switched?,
+          do:
+            ScenicWidgets.TextField.Folding.expand_to_line(
+              buf_state.data,
+              new_folds,
+              elem(cursor, 0)
+            ),
+          else: new_folds
+
+      revealed? = revealed_folds != new_folds
+      new_state = %{new_state | folds: revealed_folds}
 
       # Update scroll content size when lines change (critical for horizontal scrolling)
       # This ensures the scroll state knows the actual content dimensions
       new_state =
-        if state.lines != buf_state.data do
+        if lines_changed? do
           Reducer.update_scroll_content_size(new_state)
         else
           new_state
@@ -1093,6 +1330,16 @@ defmodule ScenicWidgets.TextField do
               |> Map.put(:highlights, nil)
               |> Map.put(:scroll, Widgex.Scroll.ScrollState.clamp(restored_scroll))
               |> State.reset_render_window()
+              # A drag in flight belongs to the document it started in: its
+              # anchor is that document's line and column. Carried over, the
+              # next pointer move selected text in this one (QA B-362).
+              |> Map.merge(%{
+                text_drag: nil,
+                text_drag_start: nil,
+                scrollbar_drag: nil,
+                scrollbar_drag_start: nil,
+                scrollbar_drag_offset: nil
+              })
 
             # A document with no remembered viewport (never shown before) has
             # nothing to restore: show its cursor — which is wherever the
@@ -1110,7 +1357,10 @@ defmodule ScenicWidgets.TextField do
         old_count = length(old_matches)
         new_count = length(new_matches)
 
-        if old_count != new_count do
+        # A buffer's first search counts as a change too: one switched to has
+        # no matches, so 0 then 0 sent nothing, and the bar kept the old
+        # buffer's count (QA B-357).
+        if old_count != new_count or state.search_query == nil do
           send_parent_event(scene, {:search_complete, state.id, new_search_query, new_count})
         end
       end
@@ -1133,13 +1383,20 @@ defmodule ScenicWidgets.TextField do
           (new_search_index != state.search_current_index or
              new_search_matches != state.search_matches)
 
+      # The answer to a forwarded caret motion shows the caret even when the
+      # caret stayed put (see mark_caret_motion/2).
+      reveal_caret? = state.reveal_caret_on_next_snapshot == true
+      new_state = %{new_state | reveal_caret_on_next_snapshot: false}
+
       new_state =
         cond do
-          buffer_switched? or not cursor_or_content_changed? -> new_state
+          buffer_switched? -> new_state
+          not cursor_or_content_changed? and not reveal_caret? -> new_state
           search_jump? -> State.reveal_cursor_centered(new_state)
           true -> State.ensure_cursor_visible(new_state)
         end
 
+      if folds_follow_edit? or revealed?, do: maybe_persist_view(state, new_state)
       update_scene(scene, state, new_state)
     else
       {:noreply, scene}
@@ -1200,6 +1457,7 @@ defmodule ScenicWidgets.TextField do
       new_state
       |> State.advance_render_window()
       |> Renderer.prepare_display_cache()
+      |> restart_blink_on_move(old_state)
 
     # A context menu is an overlay. Rebuild the complete graph when it opens,
     # closes, or changes hover so its group is emitted after every gutter and
@@ -1219,6 +1477,31 @@ defmodule ScenicWidgets.TextField do
       |> push_graph(graph)
 
     {:noreply, scene}
+  end
+
+  # A caret that moved is drawn at once and the blink starts over, as in
+  # Sublime Text. A move during the blink's off half used to leave the caret
+  # hidden at its new place for up to one blink, and its semantic entry at
+  # the old place: Scenic leaves hidden primitives out (QA B-310).
+  defp restart_blink_on_move(%State{cursor_timer: nil} = new_state, _old_state), do: new_state
+
+  defp restart_blink_on_move(%State{cursor: cursor} = new_state, %State{cursor: cursor}),
+    do: new_state
+
+  defp restart_blink_on_move(%State{} = new_state, _old_state) do
+    {:ok, :cancel} = :timer.cancel(new_state.cursor_timer)
+    flush_blinks()
+    {:ok, timer} = :timer.send_interval(new_state.cursor_blink_rate, :blink)
+    %{new_state | cursor_timer: timer, cursor_visible: true}
+  end
+
+  # A tick queued before the cancel would hide the caret just shown.
+  defp flush_blinks do
+    receive do
+      :blink -> flush_blinks()
+    after
+      0 -> :ok
+    end
   end
 
   # ===== CLIPBOARD HELPERS =====

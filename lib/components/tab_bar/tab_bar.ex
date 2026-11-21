@@ -30,6 +30,8 @@ defmodule ScenicWidgets.TabBar do
   - `{:tab_double_clicked, tab_id}` - When a tab is clicked twice in quick
     succession; the gesture an editor uses to promote a provisional tab
   - `{:tab_closed, tab_id}` - When a tab's close button is clicked
+  - `{:tab_right_clicked, tab_id, point}` - When a tab (or its close button)
+    is right-clicked; `point` is in global (viewport) coordinates
 
   Handle in your scene:
 
@@ -102,8 +104,11 @@ defmodule ScenicWidgets.TabBar do
       |> assign(state: state, graph: graph)
       |> push_graph(graph)
 
-    # Request input for mouse interaction
-    request_input(scene, [:cursor_pos, :cursor_button, :cursor_scroll])
+    # Hover, drag motion and wheel are requested. Clicks are NOT: they arrive
+    # hit-tested on the background rect (see Renderer), so a modal drawn
+    # above the bar takes them. A press that starts a drag captures the
+    # button until its release, which may land anywhere.
+    request_input(scene, [:cursor_pos, :cursor_scroll])
 
     # Register semantic elements so ScenicMCP click_element can find individual tabs
     register_semantic_elements(scene, state)
@@ -112,10 +117,12 @@ defmodule ScenicWidgets.TabBar do
   end
 
   @impl Scenic.Scene
-  def handle_input(input, _context, scene) do
+  def handle_input(input, context, scene) do
     state = scene.assigns.state
+    result = reduce(state, input, context)
+    :ok = hold_button_while_pressed(scene, state, elem(result, tuple_size(result) - 1))
 
-    case Reducer.process_input(state, input) do
+    case result do
       {:noop, ^state} ->
         # No change
         {:noreply, scene}
@@ -145,6 +152,12 @@ defmodule ScenicWidgets.TabBar do
         # its own state update (which triggers a rebuild) or via an explicit
         # `put({:close_tab, tab_id}, ...)` message.
         send_parent_event(scene, {:tab_closed, tab_id})
+        {:noreply, scene}
+
+      {:tab_right_clicked, tab_id, _state} ->
+        {bar_x, bar_y} = state.frame.pin.point
+        {:cursor_button, {_btn, _action, _mods, {x, y}}} = input
+        send_parent_event(scene, {:tab_right_clicked, tab_id, {bar_x + x, bar_y + y}})
         {:noreply, scene}
 
       {:tabs_reordered, tab_ids, new_state} ->
@@ -199,6 +212,18 @@ defmodule ScenicWidgets.TabBar do
     end
   end
 
+  # Drop any tab or close-button hover. A host sends it when a modal opens
+  # from the keyboard: the pointer never moved, so no leave reached the bar
+  # and the hovered tab stayed lit under the backdrop (QA B-251).
+  def handle_put(:clear_hover, scene) do
+    state = scene.assigns.state
+    new_state = %{state | hovered_tab_id: nil, hovered_close_id: nil}
+
+    if new_state == state,
+      do: {:noreply, scene},
+      else: update_scene_tuple(scene, state, new_state)
+  end
+
   @doc """
   Replace the whole tab set (and selection) in place.
 
@@ -227,7 +252,24 @@ defmodule ScenicWidgets.TabBar do
     # tab_widths is a layout cache derived from tabs — recompute or
     # get_tab_bounds returns nil and rendering crashes
     new_state = %{new_state | tab_widths: State.calculate_tab_widths(new_state)}
-    new_state = State.ensure_selected_visible(new_state)
+
+    # Scroll to the selection only when it changes: closing a background tab
+    # threw the bar back to the active tab, away from where the user was
+    # clicking (QA B-238). Otherwise keep the offset, clamped to what is left,
+    # and keep a selection that was in full view in full view: the active tab
+    # grows by its `*` once edited, and at the far end that pushed its × off
+    # the edge (QA B-324).
+    kept = %{
+      new_state
+      | scroll_offset: min(state.scroll_offset, State.max_scroll_offset(new_state))
+    }
+
+    new_state =
+      cond do
+        selected_id != state.selected_id -> State.ensure_selected_visible(new_state)
+        State.tab_visible?(state, selected_id) -> State.ensure_selected_visible(kept)
+        true -> kept
+      end
 
     cond do
       new_state.tabs == state.tabs and new_state.selected_id == state.selected_id ->
@@ -272,6 +314,29 @@ defmodule ScenicWidgets.TabBar do
   # ===========================================================================
   # Private Helpers
   # ===========================================================================
+
+  # Pointer moves are requested, so they arrive wherever the pointer is, even
+  # under a modal's scrim, and a tab's close button lit up under a pending
+  # close prompt (QA B-219). Scenic names the primitive it hit-tested only when
+  # that primitive is ours: anything else means the bar is not under the
+  # pointer. A drag follows the pointer wherever it goes.
+  defp reduce(%State{dragging_tab_id: nil} = state, {:cursor_pos, _coords}, context)
+       when context != :tab_bar_background,
+       do: Reducer.pointer_off_bar(state)
+
+  defp reduce(state, input, _context), do: Reducer.process_input(state, input)
+
+  # A press on a tab may become a drag whose release lands off the bar, where
+  # hit-testing would never deliver it: hold the button until the release.
+  defp hold_button_while_pressed(scene, %{dragging_tab_id: nil}, %{dragging_tab_id: id})
+       when not is_nil(id),
+       do: capture_input(scene, :cursor_button)
+
+  defp hold_button_while_pressed(scene, %{dragging_tab_id: id}, %{dragging_tab_id: nil})
+       when not is_nil(id),
+       do: release_input(scene, :cursor_button)
+
+  defp hold_button_while_pressed(_scene, _old_state, _new_state), do: :ok
 
   defp update_scene(scene, old_state, new_state) do
     graph = Renderer.update_render(scene.assigns.graph, old_state, new_state)

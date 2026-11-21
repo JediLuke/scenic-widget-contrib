@@ -8,6 +8,42 @@ defmodule ScenicWidgets.TextField.FoldingTest do
 
   @lines ["defmodule A do", "  def x do", "    :ok", "  end", "end", "tail"]
 
+  # QA B-179: folds are kept by line number, so an edit that adds or removes
+  # lines must move the folds below it, or a different block folds.
+  test "folds below an edit move by the line-count change" do
+    assert Folding.shift_after_edit(MapSet.new([2]), @lines, ["", "", "" | @lines]) ==
+             MapSet.new([5])
+
+    removed = List.delete_at(@lines, 0)
+    assert Folding.shift_after_edit(MapSet.new([2]), @lines, removed) == MapSet.new([1])
+  end
+
+  test "folds above an edit stay, and a fold whose header was edited goes" do
+    below = @lines ++ ["more", "lines"]
+    assert Folding.shift_after_edit(MapSet.new([2]), @lines, below) == MapSet.new([2])
+
+    split_header = List.replace_at(@lines, 1, "  def") |> List.insert_at(2, "x do")
+    assert Folding.shift_after_edit(MapSet.new([1, 2]), @lines, split_header) == MapSet.new([1])
+  end
+
+  # QA B-189: a fold over the caret moves it to the header the person can see.
+  test "the outermost fold hiding a line is its visible header" do
+    assert Folding.hiding_header(@lines, MapSet.new([2]), 3) == 2
+    assert Folding.hiding_header(@lines, MapSet.new([1, 2]), 3) == 1
+    assert Folding.hiding_header(@lines, MapSet.new([2]), 2) == nil
+    assert Folding.hiding_header(@lines, MapSet.new([2]), 4) == nil
+    assert Folding.hiding_header(@lines, MapSet.new(), 3) == nil
+  end
+
+  # QA B-191: Toggle Fold from a block's body folds that block.
+  test "the enclosing header of a body line is the nearest less-indented line above" do
+    assert Folding.enclosing_header(@lines, MapSet.new(), 3) == 2
+    assert Folding.enclosing_header(@lines, MapSet.new(), 4) == 1
+    assert Folding.enclosing_header(@lines, MapSet.new(), 2) == 2
+    assert Folding.enclosing_header(@lines, MapSet.new(), 6) == 6
+    assert Folding.enclosing_header(@lines, MapSet.new(), 1) == 1
+  end
+
   test "indentation defines a fold and projection retains the header" do
     assert Folding.foldable?(@lines, 1)
 
@@ -16,6 +52,14 @@ defmodule ScenicWidgets.TextField.FoldingTest do
              {5, "end", 0},
              {6, "tail", 0}
            ]
+  end
+
+  # QA B-314: a blank line before an indented block is not a header.
+  test "a blank line is never foldable, so toggling it stores no fold" do
+    lines = ["defmodule A do", "  @doc false", "", "  def x do", "    :ok", "  end", "end"]
+    refute Folding.foldable?(lines, 3)
+    refute MapSet.member?(Folding.foldable_lines(lines), 3)
+    assert Folding.toggle(lines, MapSet.new(), 3) == MapSet.new()
   end
 
   test "toggle, unfold-all, and fold-to-level are deterministic" do
@@ -238,5 +282,59 @@ defmodule ScenicWidgets.TextField.FoldingTest do
 
     assert {:event, _event, folded} = Reducer.process_action(state, {:fold_to_level, 1})
     assert folded.fold_level == 1
+  end
+
+  # QA B-205: a selection from a folded header's end over its hidden body drew
+  # only the line after the fold; the "… N lines" row it takes was not lit.
+  test "a selection running through a fold highlights the fold's summary row" do
+    state =
+      State.new(%{
+        id: :editor,
+        frame: Frame.new(%{pin: {0, 0}, size: {500, 300}}),
+        initial_text: Enum.join(@lines, "\n"),
+        font: %{
+          name: :ibm_plex_mono,
+          size: 16,
+          path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+        }
+      })
+      |> Map.merge(%{folds: MapSet.new([2]), selection: %{start: {2, 11}, end: {4, 6}}})
+
+    assert Renderer.fold_placeholder_row?(state, 3)
+
+    graph = Renderer.initial_render(Graph.build(), state)
+
+    assert Graph.get(graph, {:selection_highlight, 3}) != [],
+           "the fold's summary row is not highlighted"
+
+    assert Graph.get(graph, {:selection_highlight, 4}) != []
+  end
+
+  test "a selection ending on a folded header leaves the summary row unlit" do
+    state =
+      State.new(%{
+        id: :editor,
+        frame: Frame.new(%{pin: {0, 0}, size: {500, 300}}),
+        initial_text: Enum.join(@lines, "\n"),
+        font: %{
+          name: :ibm_plex_mono,
+          size: 16,
+          path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+        }
+      })
+      |> Map.merge(%{folds: MapSet.new([2]), selection: %{start: {1, 1}, end: {2, 5}}})
+
+    graph = Renderer.initial_render(Graph.build(), state)
+    assert Graph.get(graph, {:selection_highlight, 2}) != []
+    assert Graph.get(graph, {:selection_highlight, 3}) == []
+  end
+
+  # QA B-355: with nothing folded every line is visible as it is, so the
+  # projection must not scan the document for fold headers (a whole-document
+  # pass on every keystroke in a big file). A line that is not text would
+  # crash any read of it.
+  test "with nothing folded the projection does not read the lines" do
+    assert Folding.projection(["a", :never_read, "  b"], MapSet.new()) ==
+             [{1, "a", 0}, {2, :never_read, 0}, {3, "  b", 0}]
   end
 end

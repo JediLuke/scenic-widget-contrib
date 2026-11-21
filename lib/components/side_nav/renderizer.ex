@@ -16,7 +16,8 @@ defmodule ScenicWidgets.SideNav.Renderizer do
 
   alias Scenic.Graph
   alias Scenic.Primitives
-  alias ScenicWidgets.SideNav.{State, Item}
+  alias ScenicWidgets.SideNav.{State, Item, Reducer}
+  alias ScenicWidgets.DisplayText
 
   # Border drawn around the whole pane when a drag targets the tree's root.
   @root_drop_stroke 3
@@ -105,7 +106,8 @@ defmodule ScenicWidgets.SideNav.Renderizer do
         old_state.drop_valid != new_state.drop_valid ||
         old_state.renaming_id != new_state.renaming_id ||
         old_state.rename_value != new_state.rename_value ||
-          old_state.rename_caret != new_state.rename_caret ->
+        old_state.rename_caret != new_state.rename_caret ||
+          old_state.rename_anchor != new_state.rename_anchor ->
         initial_render(Graph.build(), new_state)
 
       # The pointer moved but nothing else did. Rebuilding the whole tree on
@@ -113,6 +115,17 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       # expensive, so the ghost is moved on its own.
       new_state.dragging and old_state.drag_pos != new_state.drag_pos ->
         move_drag_ghost(graph, new_state)
+
+      # The focus ring is drawn only by the full render, and Down/Up often
+      # scroll in the same step, so a focus move is a rebuild. Restyling the
+      # rows alone left the ring on the old row while Enter acted on the new.
+      old_state.focused_id != new_state.focused_id or old_state.focused != new_state.focused ->
+        initial_render(Graph.build(), new_state)
+
+      # Same for the active row's accent bar: restyling recoloured the bands
+      # and left the bar on the file that was active before (QA B-237).
+      old_state.active_id != new_state.active_id ->
+        initial_render(Graph.build(), new_state)
 
       # Scroll changed - use efficient transform update from Widgex.Scrollable
       scroll_changed?(old_state.scroll, new_state.scroll) ->
@@ -316,6 +329,11 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       row_y = bounds.y
       row_height = theme.item_height
       row_width = state.frame.size.width
+      # The band and its click target span the whole width the tree scrolls
+      # over. Pane-wide from the content's left edge, they stopped `offset_x`
+      # short of the pane once a long name had it scrolled sideways, and far
+      # enough right no row took a click at all (QA B-377).
+      band_width = max(row_width, state.scroll.content_width)
 
       # X positions within the row (relative to row start)
       indent_x = theme.padding_left + depth * theme.indent
@@ -337,7 +355,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
         end
 
       # Build semantic IDs
-      row_id = String.to_atom("row_#{item_id}")
+      row_id = element_id("row_", item_id)
 
       # Render the entire row as a group
       graph
@@ -345,13 +363,13 @@ defmodule ScenicWidgets.SideNav.Renderizer do
         fn g ->
           g
           # 1. Visual background
-          |> Primitives.rect({row_width, row_height},
-            id: String.to_atom("item_bg_#{item_id}"),
+          |> Primitives.rect({band_width, row_height},
+            id: element_id("item_bg_", item_id),
             fill: bg_fill
           )
           # 2. Full-width clickable rect for row navigation (covers entire row)
           #    Also handles hover detection
-          |> Primitives.rect({row_width, row_height},
+          |> Primitives.rect({band_width, row_height},
             fill: :clear,
             input: [:cursor_button, :cursor_pos],
             id: {:row_click, item_id}
@@ -398,39 +416,62 @@ defmodule ScenicWidgets.SideNav.Renderizer do
           # 6. Text label - visual only
           |> then(fn g2 ->
             if state.renaming_id == item_id do
+              box_width = rename_box_width(state, text_x)
+              # A name longer than the box scrolls inside it, clipped to it,
+              # so the caret and what is typed stay in sight (QA B-202).
+              name_left = 5 - rename_scroll(state, text_x)
+
               g2
-              |> Primitives.rrect({max(row_width - text_x - 6, 20), row_height - 6, 3},
+              |> Primitives.rrect({box_width, row_height - 6, 3},
                 fill: {35, 39, 47},
                 stroke: {1, theme.focus_ring},
                 translate: {text_x, 3}
               )
-              |> Primitives.text(state.rename_value,
-                fill: :white,
-                font: theme.font,
-                font_size: theme.font_size,
-                translate: {text_x + 5, v_center + theme.font_size / 3}
-              )
-              # The caret is drawn where the caret actually is. It used to be a
-              # literal "|" glued to the end of the string, which made it a
-              # picture of a text field rather than one.
-              |> Primitives.rect({1, theme.font_size},
-                fill: :white,
-                translate:
-                  {text_x + 5 + caret_offset(state, theme), v_center - theme.font_size / 2}
+              |> Primitives.group(
+                fn g3 ->
+                  g3
+                  |> rename_selection_highlight(state, theme, name_left, v_center)
+                  |> then(fn g4 ->
+                    {rest, lead} = lead_trimmed(DisplayText.visible(state.rename_value), theme)
+
+                    Primitives.text(g4, rest,
+                      fill: :white,
+                      font: theme.font,
+                      font_size: theme.font_size,
+                      translate: {name_left + lead, v_center + theme.font_size / 3}
+                    )
+                  end)
+                  # The caret is drawn where the caret actually is. It used to be a
+                  # literal "|" glued to the end of the string, which made it a
+                  # picture of a text field rather than one.
+                  |> Primitives.rect({1, theme.font_size},
+                    fill: :white,
+                    translate:
+                      {name_left + caret_offset(state, theme), v_center - theme.font_size / 2}
+                  )
+                end,
+                translate: {text_x, 0},
+                scissor: {box_width, row_height}
               )
             else
-              Primitives.text(g2, Item.get_title(item),
-                id: String.to_atom("item_text_#{item_id}"),
+              {rest, lead} = lead_trimmed(DisplayText.visible(Item.get_title(item)), theme)
+
+              Primitives.text(g2, rest,
+                # Not item_text_: that is the row's semantic entry, which
+                # SideNav registers itself in window coordinates (QA B-156).
+                id: element_id("item_label_", item_id),
                 fill: text_fill,
                 font: theme.font,
                 font_size: theme.font_size,
-                translate: {text_x, v_center + theme.font_size / 3}
+                translate: {text_x + lead, v_center + theme.font_size / 3}
               )
             end
           end)
-          # 7. Focus ring
+          # 7. Focus ring, only while the tree holds the keyboard: left on a
+          # tree the document had taken the keys from, it said the arrows
+          # would move a row they no longer reached (QA B-220).
           |> then(fn g2 ->
-            if is_focused do
+            if is_focused and state.focused do
               Primitives.rect(g2, {row_width - 2, row_height - 2},
                 stroke: {2, theme.focus_ring},
                 fill: :clear,
@@ -527,8 +568,8 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       end
 
     # Build semantic IDs (must match those in render_item)
-    bg_id = String.to_atom("item_bg_#{item_id}")
-    text_id = String.to_atom("item_text_#{item_id}")
+    bg_id = element_id("item_bg_", item_id)
+    text_id = element_id("item_label_", item_id)
 
     # Try to update background
     graph =
@@ -555,11 +596,86 @@ defmodule ScenicWidgets.SideNav.Renderizer do
     graph
   end
 
+  @doc """
+  The id a tree row's element goes by: `prefix` and the path, as an atom, the
+  shape tools and spex look rows up by. An atom stops at 255 characters, so
+  the id for a longer path (a long file name, a deep `node_modules`) stays a
+  string, which id lookups resolve too (QA B-293).
+  """
+  def element_id(prefix, item_id) do
+    id = "#{prefix}#{item_id}"
+    # byte_size first: this runs for every row on every scroll step (B-291),
+    # and a name of at most 255 bytes is at most 255 codepoints.
+    if byte_size(id) <= 255 or length(String.codepoints(id)) <= 255,
+      do: String.to_atom(id),
+      else: id
+  end
+
+  @doc """
+  The caret position in the rename box's name nearest to `x`, from a click on
+  the row being renamed (QA B-197). `x` is SideNav-local, as hit-tested input
+  arrives; the name is drawn 5 px into the box, and scrolls with the tree.
+  """
+  def rename_index_at(%State{rename_value: value, theme: theme} = state, item_id, x) do
+    %{depth: depth} = Map.fetch!(state.item_bounds, item_id)
+
+    text_left =
+      theme.padding_left + depth * theme.indent + theme.chevron_size + theme.chevron_margin + 5
+
+    name_x = x + state.scroll.offset_x - text_left + rename_scroll(state, text_left - 5)
+    Enum.min_by(0..String.length(value), &abs(grapheme_offset(value, &1, theme) - name_x))
+  end
+
+  # To the pane's right edge as it is SHOWN: `text_x` is in the tree's
+  # content, which is scrolled `offset_x` to the left (QA B-378).
+  defp rename_box_width(state, text_x),
+    do: max(state.frame.size.width + state.scroll.offset_x - text_x - 6, 20)
+
+  # How far the name is scrolled left inside the rename box: not at all until
+  # the caret would pass the box's right edge, then just enough to keep it in.
+  defp rename_scroll(state, text_x),
+    do: max(caret_offset(state, state.theme) - (rename_box_width(state, text_x) - 10), 0)
+
   # How far into the rename box the caret sits, in pixels: the width of the
   # name up to the caret, measured in the same font the box is drawn with.
-  defp caret_offset(%{rename_value: value, rename_caret: caret}, theme) do
+  defp caret_offset(%{rename_value: value, rename_caret: caret}, theme),
+    do: grapheme_offset(value, caret, theme)
+
+  # Scenic draws leading spaces zero-width, so ` notes.txt` looked like
+  # `notes.txt`: draw the rest, shifted by the spaces' width, as TextField
+  # does (QA B-337).
+  defp lead_trimmed(text, theme) do
+    rest = String.trim_leading(text, " ")
+    {rest, grapheme_offset(text, String.length(text) - String.length(rest), theme)}
+  end
+
+  # Measured as drawn: a control character in the name is drawn as its
+  # picture (QA B-338), so the caret and the selection sit where it shows.
+  defp grapheme_offset(value, index, theme) do
     {:ok, {Scenic.Assets.Static.Font, metrics}} = Scenic.Assets.Static.meta(theme.font)
-    FontMetrics.width(String.slice(value, 0, caret), theme.font_size, metrics)
+
+    FontMetrics.width(
+      DisplayText.visible(String.slice(value, 0, index)),
+      theme.font_size,
+      metrics
+    )
+  end
+
+  # The selected part of the rename box's name (Ctrl+A), drawn behind the text.
+  defp rename_selection_highlight(graph, state, theme, text_left, v_center) do
+    case Reducer.rename_selection(state) do
+      nil ->
+        graph
+
+      {from, to} ->
+        left = grapheme_offset(state.rename_value, from, theme)
+        right = grapheme_offset(state.rename_value, to, theme)
+
+        Primitives.rect(graph, {right - left, theme.font_size + 2},
+          fill: theme.focus_ring,
+          translate: {text_left + left, v_center - theme.font_size / 2 - 1}
+        )
+    end
   end
 
   # Calculate vertical position for text (centering)

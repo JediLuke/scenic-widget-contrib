@@ -71,6 +71,10 @@ defmodule ScenicWidgets.SideNav do
   # Pointer travel, in pixels, before a press becomes a drag rather than a click.
   @drag_threshold 6
 
+  # Two presses on one spot of the rename box this close together are a
+  # double-click: the one-line TextField's figure (its @double_click_ms).
+  @rename_double_click_ms 400
+
   # How long the pointer must rest on a collapsed directory before it springs
   # open. Long enough not to fire while merely crossing a folder on the way
   # somewhere else; short enough not to feel stuck.
@@ -262,11 +266,20 @@ defmodule ScenicWidgets.SideNav do
   # :focus/:blur contract TextField uses. Keyboard input is ignored while
   # unfocused (see the {:key, _} gate in handle_input/3).
   def handle_put(:focus, scene) do
-    {:noreply, assign(scene, state: %{scene.assigns.state | focused: true})}
+    {:noreply, set_focused(scene, true)}
+  end
+
+  # Losing the keyboard ends an inline rename, as Esc would. The rename holds
+  # its own key capture, so a box left open after a click elsewhere would go
+  # on taking the keys meant for the document, and Enter would rename the file.
+  def handle_put(:blur, %{assigns: %{state: %State{renaming_id: id}}} = scene)
+      when not is_nil(id) do
+    {:noreply, scene} = finish_rename(scene)
+    {:noreply, set_focused(scene, false)}
   end
 
   def handle_put(:blur, scene) do
-    {:noreply, assign(scene, state: %{scene.assigns.state | focused: false})}
+    {:noreply, set_focused(scene, false)}
   end
 
   def handle_put(:clear_hover, scene) do
@@ -278,6 +291,14 @@ defmodule ScenicWidgets.SideNav do
 
   def handle_put(_value, scene) do
     {:noreply, scene}
+  end
+
+  # The focus ring is drawn only while the tree has the keyboard (QA B-220).
+  defp set_focused(scene, focused) do
+    state = scene.assigns.state
+    new_state = %{state | focused: focused}
+    graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+    scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
   end
 
   @impl Scenic.Scene
@@ -331,6 +352,31 @@ defmodule ScenicWidgets.SideNav do
     :ok = release_input(scene, [:cursor_pos, :cursor_button])
 
     {:noreply, assign(scene, state: Drag.stop(scene.assigns.state))}
+  end
+
+  # A drag in the rename box selects from the press to the pointer, as in
+  # every other one-line field (QA B-203). The press captured the pointer, so
+  # the moves arrive from anywhere; off either end the index clamps to it.
+  def handle_input(
+        {:cursor_pos, {x, _y}},
+        _context,
+        %{assigns: %{rename_drag: item_id, state: %State{renaming_id: item_id}}} = scene
+      )
+      when not is_nil(item_id) do
+    index = Renderizer.rename_index_at(scene.assigns.state, item_id, x)
+    update_rename(scene, &Reducer.rename_select_to(&1, {:at, index}))
+  end
+
+  # The release ends it, even when the rename itself ended mid-drag (Enter,
+  # Escape): the capture must not outlive the button.
+  def handle_input(
+        {:cursor_button, {:btn_left, 0, _mods, _coords}},
+        _context,
+        %{assigns: %{rename_drag: item_id}} = scene
+      )
+      when not is_nil(item_id) do
+    :ok = release_input(scene, [:cursor_pos, :cursor_button])
+    {:noreply, assign(scene, rename_drag: nil)}
   end
 
   def handle_input(
@@ -472,6 +518,20 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
+  # The pointer left the hovered row for something outside the tree. The tree
+  # sees no cursor_pos for that move, only the viewport's leave, so this is
+  # where the band goes out (QA B-226). Row to row, the new row's cursor_pos
+  # lands first and the leave names a row no longer hovered: kept.
+  def handle_input(
+        {:cursor_leave, _coords},
+        {:row_click, item_id},
+        %{assigns: %{state: %{hovered_id: item_id} = state}} = scene
+      ) do
+    new_state = %{state | hovered_id: nil}
+    graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+    {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+  end
+
   # Handle click on CHEVRON - toggle expand/collapse
   # Note: Uses debounce to prevent double-click issues
   def handle_input(
@@ -515,6 +575,45 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
+  # A click on the row being renamed lands on its rename box, which is
+  # drawn over the row but has no hit area of its own. It is not a click
+  # away: opening the file there ended the rename and sent the keys meant
+  # for the name into the document (QA B-119). It places the caret, and
+  # Shift+click selects up to it, as in every other one-line field (B-197).
+  # A second press on the same spot within @rename_double_click_ms selects
+  # the word; a plain press holds the pointer, so a drag selects (B-203).
+  def handle_input(
+        {:cursor_button, {:btn_left, 1, mods, {x, _y}}},
+        {:row_click, item_id},
+        %{assigns: %{state: %State{renaming_id: item_id}}} = scene
+      ) do
+    index = Renderizer.rename_index_at(scene.assigns.state, item_id, x)
+    now = :erlang.monotonic_time(:millisecond)
+
+    double? =
+      case scene.assigns[:rename_last_press] do
+        {^item_id, ^index, at} -> now - at < @rename_double_click_ms
+        _ -> false
+      end
+
+    cond do
+      :shift in mods ->
+        update_rename(scene, &Reducer.rename_select_to(&1, {:at, index}))
+
+      double? ->
+        scene
+        |> assign(rename_last_press: nil)
+        |> update_rename(&Reducer.rename_select_word(&1, index))
+
+      true ->
+        :ok = capture_input(scene, [:cursor_pos, :cursor_button])
+
+        scene
+        |> assign(rename_drag: item_id, rename_last_press: {item_id, index, now})
+        |> update_rename(&Reducer.rename_move(&1, {:at, index}))
+    end
+  end
+
   # Handle click on ROW - navigate to item (full row is clickable)
   # For GROUP items with children, toggle expansion instead of navigating
   # Note: Uses debounce to prevent double-click issues
@@ -542,6 +641,12 @@ defmodule ScenicWidgets.SideNav do
         scene
       ) do
     state = scene.assigns.state
+
+    # Same as a left click: the menu (and a rename from it) takes the
+    # keyboard, so the host must hear about it. Otherwise the document keeps
+    # its focus too, and a later click on it announces nothing, so the
+    # rename box is never blurred.
+    unless state.focused, do: send_parent_event(scene, {:focus_taken, :file_nav})
 
     selected_state =
       if MapSet.member?(state.selected_ids, item_id),
@@ -575,8 +680,11 @@ defmodule ScenicWidgets.SideNav do
     new_state =
       %{state | context_menu: nil, focused: true}
       |> Reducer.start_rename(item_id)
+      |> Reducer.show_rename_label(item_id)
 
     graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+    # Bringing the label into view may have scrolled the tree sideways.
+    if new_state.scroll != state.scroll, do: register_semantic_elements(scene, new_state)
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
@@ -621,14 +729,13 @@ defmodule ScenicWidgets.SideNav do
     # If it's a group with children, toggle expansion instead of navigating
     if item && Item.get_type(item) == :group do
       Logger.debug("   📂 Group item - toggling expansion")
-      new_state = state |> State.select(item_id, mods) |> State.toggle_expanded(item_id)
-      new_state = %{new_state | focused: true}
+      new_state = %{State.click_group(state, item_id, mods) | focused: true}
 
       # Send expand/collapse event to parent (informational only)
-      if MapSet.member?(new_state.expanded, item_id) do
-        send_parent_event(scene, {:sidebar, :expand, item_id})
-      else
-        send_parent_event(scene, {:sidebar, :collapse, item_id})
+      case {MapSet.member?(state.expanded, item_id), MapSet.member?(new_state.expanded, item_id)} do
+        {false, true} -> send_parent_event(scene, {:sidebar, :expand, item_id})
+        {true, false} -> send_parent_event(scene, {:sidebar, :collapse, item_id})
+        _unchanged -> :ok
       end
 
       graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
@@ -803,16 +910,30 @@ defmodule ScenicWidgets.SideNav do
     close_context_menu(scene)
   end
 
+  # Every other key belongs to the open menu, not the rows behind it: Down
+  # and Enter moved the ring and opened a file under a menu that stayed up
+  # for the row it was opened on (QA B-234).
   def handle_input(
-        {:key, {:key_enter, 1, _}},
+        {:key, _},
+        _context,
+        %{assigns: %{state: %State{context_menu: menu}}} = scene
+      )
+      when not is_nil(menu) do
+    {:noreply, scene}
+  end
+
+  def handle_input(
+        {:key, {key, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
       )
-      when not is_nil(id) do
+      when key in [:key_enter, :key_kpenter] and not is_nil(id) do
     state = scene.assigns.state
     value = String.trim(state.rename_value)
 
-    if value != "" and value != Path.basename(id) do
+    # Unchanged means the box still holds the name as it opened: comparing the
+    # trimmed text renamed ` notes.txt` to `notes.txt` on a bare Enter (QA B-336).
+    if value != "" and state.rename_value != Path.basename(id) do
       send_parent_event(scene, {:sidebar, :rename_requested, id, value})
     end
 
@@ -832,57 +953,119 @@ defmodule ScenicWidgets.SideNav do
   # the tree's own arrow-key navigation, so Left/Right move the caret through
   # the name instead of moving the selection out from under it.
   def handle_input(
-        {:key, {:key_backspace, 1, _}},
+        {:key, {:key_a, 1, mods}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
       )
       when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_backspace/1)
+    if :ctrl in mods,
+      do: update_rename(scene, &Reducer.rename_select_all/1),
+      else: {:noreply, scene}
+  end
+
+  # Ctrl+V pastes into the name (QA B-075). A name holds no line break, so
+  # each pasted one becomes a space, as Q-023 recommends for one-line fields.
+  # The clipboard is an outside tool: when it fails, the name is left alone
+  # and the host is told why, to say so (QA B-074).
+  def handle_input(
+        {:key, {:key_v, 1, mods}},
+        _context,
+        %{assigns: %{state: %State{renaming_id: id}}} = scene
+      )
+      when not is_nil(id) do
+    with true <- :ctrl in mods,
+         {:ok, text} <- ScenicWidgets.Clipboard.adapter().paste() do
+      update_rename(scene, &Reducer.rename_insert(&1, String.replace(text, ~r/\r\n|\r|\n/, " ")))
+    else
+      false ->
+        {:noreply, scene}
+
+      {:error, reason} ->
+        send_parent_event(scene, {:sidebar, :clipboard_error, :paste, reason})
+        {:noreply, scene}
+    end
+  end
+
+  # Ctrl+C copies the selected part of the name, Ctrl+X cuts it (QA B-160).
+  # With nothing selected they do nothing, as in the find bar.
+  def handle_input(
+        {:key, {key, 1, mods}},
+        _context,
+        %{assigns: %{state: %State{renaming_id: id}}} = scene
+      )
+      when key in [:key_c, :key_x] and not is_nil(id) do
+    with true <- :ctrl in mods,
+         text when is_binary(text) <- Reducer.rename_selected_text(scene.assigns.state),
+         :ok <- ScenicWidgets.Clipboard.adapter().copy(text) do
+      if key == :key_x,
+        do: update_rename(scene, &Reducer.rename_backspace/1),
+        else: {:noreply, scene}
+    else
+      false ->
+        {:noreply, scene}
+
+      nil ->
+        {:noreply, scene}
+
+      {:error, reason} ->
+        operation = if key == :key_x, do: :cut, else: :copy
+        send_parent_event(scene, {:sidebar, :clipboard_error, operation, reason})
+        {:noreply, scene}
+    end
+  end
+
+  # Editing keys repeat while held (`key_state` 2), as in any text field
+  # (QA B-194); Enter and Esc act once.
+  def handle_input(
+        {:key, {:key_backspace, action, mods}},
+        _context,
+        %{assigns: %{state: %State{renaming_id: id}}} = scene
+      )
+      when action in [1, 2] and not is_nil(id) do
+    # Ctrl deletes a word, as in every one-line field (QA B-195).
+    if :ctrl in mods,
+      do: update_rename(scene, &Reducer.rename_delete_word(&1, :word_left)),
+      else: update_rename(scene, &Reducer.rename_backspace/1)
   end
 
   def handle_input(
-        {:key, {:key_delete, 1, _}},
+        {:key, {:key_delete, action, mods}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
       )
-      when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_delete/1)
+      when action in [1, 2] and not is_nil(id) do
+    if :ctrl in mods,
+      do: update_rename(scene, &Reducer.rename_delete_word(&1, :word_right)),
+      else: update_rename(scene, &Reducer.rename_delete/1)
   end
 
+  # ← / → / Home / End edit the name as in any one-line field (QA B-193):
+  # Shift selects what the caret passes over, Ctrl steps a word. Home and End
+  # already reach the ends of a one-line name, so Ctrl changes nothing there.
   def handle_input(
-        {:key, {:key_left, 1, _}},
+        {:key, {key, action, mods}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
       )
-      when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_caret_left/1)
+      when key in [:key_left, :key_right, :key_home, :key_end] and action in [1, 2] and
+             not is_nil(id) do
+    motion = rename_motion(key, :ctrl in mods)
+
+    if :shift in mods,
+      do: update_rename(scene, &Reducer.rename_select_to(&1, motion)),
+      else: update_rename(scene, &Reducer.rename_move(&1, motion))
   end
 
+  # The one-line rename box owns ↑ / ↓ / PgUp / PgDn too: reaching the tree,
+  # they moved its selection and scrolled the box out of view while it still
+  # held the keyboard (QA B-196).
   def handle_input(
-        {:key, {:key_right, 1, _}},
+        {:key, {key, _action, _mods}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
       )
-      when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_caret_right/1)
-  end
-
-  def handle_input(
-        {:key, {:key_home, 1, _}},
-        _context,
-        %{assigns: %{state: %State{renaming_id: id}}} = scene
-      )
-      when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_caret_home/1)
-  end
-
-  def handle_input(
-        {:key, {:key_end, 1, _}},
-        _context,
-        %{assigns: %{state: %State{renaming_id: id}}} = scene
-      )
-      when not is_nil(id) do
-    update_rename(scene, &Reducer.rename_caret_end/1)
+      when key in [:key_up, :key_down, :key_pageup, :key_pagedown] and not is_nil(id) do
+    {:noreply, scene}
   end
 
   def handle_input(
@@ -898,23 +1081,26 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene}
   end
 
-  def handle_input({:key, {:key_down, 1, _}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_down/1)
+  # Navigation keys repeat while held (`key_state` 2), as in the document
+  # (QA B-200); Enter opens once.
+  def handle_input({:key, {:key_down, action, mods}}, _context, scene) when action in [1, 2] do
+    handle_keyboard(scene, &Reducer.handle_key_down(&1, mods))
   end
 
-  def handle_input({:key, {:key_up, 1, _}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_up/1)
+  def handle_input({:key, {:key_up, action, mods}}, _context, scene) when action in [1, 2] do
+    handle_keyboard(scene, &Reducer.handle_key_up(&1, mods))
   end
 
-  def handle_input({:key, {:key_left, 1, _}}, _context, scene) do
+  def handle_input({:key, {:key_left, action, _}}, _context, scene) when action in [1, 2] do
     handle_keyboard(scene, &Reducer.handle_key_left/1)
   end
 
-  def handle_input({:key, {:key_right, 1, _}}, _context, scene) do
+  def handle_input({:key, {:key_right, action, _}}, _context, scene) when action in [1, 2] do
     handle_keyboard(scene, &Reducer.handle_key_right/1)
   end
 
-  def handle_input({:key, {:key_enter, 1, _}}, _context, scene) do
+  def handle_input({:key, {key, 1, _}}, _context, scene)
+      when key in [:key_enter, :key_kpenter] do
     state = scene.assigns.state
 
     case Reducer.handle_key_enter(state) do
@@ -942,12 +1128,20 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
-  def handle_input({:key, {:key_home, 1, _}}, _context, scene) do
+  def handle_input({:key, {:key_home, action, _}}, _context, scene) when action in [1, 2] do
     handle_keyboard(scene, &Reducer.handle_key_home/1)
   end
 
-  def handle_input({:key, {:key_end, 1, _}}, _context, scene) do
+  def handle_input({:key, {:key_end, action, _}}, _context, scene) when action in [1, 2] do
     handle_keyboard(scene, &Reducer.handle_key_end/1)
+  end
+
+  def handle_input({:key, {:key_pagedown, action, _}}, _context, scene) when action in [1, 2] do
+    handle_keyboard(scene, &Reducer.handle_key_page_down/1)
+  end
+
+  def handle_input({:key, {:key_pageup, action, _}}, _context, scene) when action in [1, 2] do
+    handle_keyboard(scene, &Reducer.handle_key_page_up/1)
   end
 
   def handle_input(
@@ -1193,6 +1387,13 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
+  defp rename_motion(:key_left, true), do: :word_left
+  defp rename_motion(:key_right, true), do: :word_right
+  defp rename_motion(:key_left, false), do: :left
+  defp rename_motion(:key_right, false), do: :right
+  defp rename_motion(:key_home, _ctrl), do: :home
+  defp rename_motion(:key_end, _ctrl), do: :end
+
   defp update_rename(scene, edit_fn) do
     state = scene.assigns.state
     new_state = edit_fn.(state)
@@ -1204,7 +1405,7 @@ defmodule ScenicWidgets.SideNav do
     state = scene.assigns.state
     :ok = release_input(scene, [:key, :codepoint])
 
-    new_state = %{state | renaming_id: nil, rename_value: "", rename_caret: 0}
+    new_state = %{state | renaming_id: nil, rename_value: "", rename_caret: 0, rename_anchor: nil}
 
     graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
@@ -1243,10 +1444,15 @@ defmodule ScenicWidgets.SideNav do
 
     # Only register if semantic tables are available
     if viewport.semantic_table && viewport.semantic_enabled do
+      # Index the tree once. A `find_by_id/2` walk per row made every scroll
+      # step O(rows²): ~210 ms a wheel notch in a folder of 3,000 files, so the
+      # tree trailed the mouse by seconds (QA B-291).
+      items_by_id = Map.new(Item.flatten(state.tree), &{&1.id, &1})
+
       # Register chevrons and text for each visible item
       state.item_bounds
       |> Enum.each(fn {item_id, bounds} ->
-        item = Item.find_by_id(state.tree, item_id)
+        item = Map.get(items_by_id, item_id)
 
         if item do
           has_children = Item.has_children?(item)
@@ -1259,7 +1465,7 @@ defmodule ScenicWidgets.SideNav do
 
           # Register chevron (if item has children)
           if has_children do
-            chevron_id = String.to_atom("chevron_#{item_id}")
+            chevron_id = Renderizer.element_id("chevron_", item_id)
 
             # Local bounds (within component)
             local_left = indent_x
@@ -1305,7 +1511,7 @@ defmodule ScenicWidgets.SideNav do
           end
 
           # Register item text
-          text_id = String.to_atom("item_text_#{item_id}")
+          text_id = Renderizer.element_id("item_text_", item_id)
 
           # Text starts after chevron area
           local_text_left = indent_x + chevron_area_width

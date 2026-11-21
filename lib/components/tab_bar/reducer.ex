@@ -25,6 +25,7 @@ defmodule ScenicWidgets.TabBar.Reducer do
   - `{:noop, state}` - State unchanged or only internal state changed
   - `{:tab_selected, tab_id, state}` - Tab was selected
   - `{:tab_closed, tab_id, state}` - Tab was closed
+  - `{:tab_right_clicked, tab_id, state}` - Tab (or its close button) was right-clicked
   """
   def process_input(%State{} = state, {:cursor_pos, coords}) do
     if state.dragging_tab_id, do: handle_drag(state, coords), else: handle_hover(state, coords)
@@ -32,6 +33,13 @@ defmodule ScenicWidgets.TabBar.Reducer do
 
   def process_input(%State{} = state, {:cursor_button, {:btn_left, 1, _mods, coords}}) do
     handle_press(state, coords)
+  end
+
+  def process_input(%State{} = state, {:cursor_button, {:btn_right, 1, _mods, coords}}) do
+    case if(State.point_inside?(state, coords), do: State.hit_test(state, coords), else: :none) do
+      {kind, id} when kind in [:tab, :close] -> {:tab_right_clicked, id, state}
+      :none -> {:noop, state}
+    end
   end
 
   def process_input(
@@ -94,14 +102,18 @@ defmodule ScenicWidgets.TabBar.Reducer do
           {:noop, new_state}
       end
     else
-      # Mouse outside tab bar - clear hover
-      if state.hovered_tab_id || state.hovered_close_id do
-        {:noop, %{state | hovered_tab_id: nil, hovered_close_id: nil}}
-      else
-        {:noop, state}
-      end
+      pointer_off_bar(state)
     end
   end
+
+  @doc """
+  The pointer is not on the bar: off it, or on something drawn above it.
+  """
+  def pointer_off_bar(%State{hovered_tab_id: nil, hovered_close_id: nil} = state),
+    do: {:noop, state}
+
+  def pointer_off_bar(%State{} = state),
+    do: {:noop, %{state | hovered_tab_id: nil, hovered_close_id: nil}}
 
   @doc """
   Handle click events for tab selection and closing.
@@ -237,10 +249,6 @@ defmodule ScenicWidgets.TabBar.Reducer do
     cond do
       # Tab not found or not closeable
       tab == nil or not tab.closeable ->
-        {:noop, state}
-
-      # Last tab - don't close
-      length(tabs) == 1 ->
         {:noop, state}
 
       true ->

@@ -48,6 +48,15 @@ defmodule ScenicWidgets.SearchBar.State do
     replace_cursor_pos: 0,
     # Which field has focus: :search or :replace
     focused_field: :search,
+    # Whether the query field comes up with its text selected. A bar opened
+    # on a guess selects it, so typing replaces the guess; a bar the parent
+    # re-creates over a moved pane must not, or the next key wipes what was
+    # typed.
+    query_selected: true,
+    # Where each field's caret and selection were in the bar this one
+    # replaces: %{search: {cursor, selection}, replace: ...}. Empty for a bar
+    # opened fresh.
+    carets: %{},
     # Find options. The same two the project-search pane offers, because a
     # find that can only match literally and only exactly is a different
     # feature from the one in the sidebar, and nobody wants to learn two.
@@ -72,7 +81,9 @@ defmodule ScenicWidgets.SearchBar.State do
           replace_mode: boolean(),
           replace_query: String.t(),
           replace_cursor_pos: non_neg_integer(),
-          focused_field: :search | :replace
+          focused_field: :search | :replace,
+          query_selected: boolean(),
+          carets: map()
         }
 
   @doc """
@@ -82,6 +93,14 @@ defmodule ScenicWidgets.SearchBar.State do
   - `:id` - Component ID (required)
   - `:frame` - Widgex.Frame for positioning (required)
   - `:query` - Initial search query (default: "")
+  - `:focused` - Whether the bar starts with the keyboard (default: true)
+  - `:current_match` / `:total_matches` - The count to show (default: 0/0)
+  - `:case_sensitive` / `:regex` - The find options to draw on (default: off)
+  - `:replace_query` - The replacement text (default: "")
+  - `:focused_field` - The field that holds the keyboard (default: `:search`)
+  - `:query_selected` - Start with the query selected (default: true)
+  - `:carets` - Each field's `{cursor, selection}` from the bar this one
+    replaces, by `:search` / `:replace` (default: none: caret after the text)
   - `:font` - Font settings map with :name and :size
   - `:theme` - Color theme map
   """
@@ -130,17 +149,19 @@ defmodule ScenicWidgets.SearchBar.State do
       id: id,
       frame: frame,
       query: opts[:query] || "",
-      current_match: 0,
-      total_matches: 0,
-      focused: true,
+      current_match: opts[:current_match] || 0,
+      total_matches: opts[:total_matches] || 0,
+      focused: Access.get(opts, :focused, true),
       cursor_pos: String.length(opts[:query] || ""),
       font: Map.merge(default_font, opts[:font] || %{}),
       theme: Map.merge(default_theme, opts[:theme] || %{}),
       replace_on_next_input: false,
       replace_mode: opts[:replace_mode] || false,
-      replace_query: "",
-      replace_cursor_pos: 0,
-      focused_field: :search,
+      replace_query: opts[:replace_query] || "",
+      replace_cursor_pos: String.length(opts[:replace_query] || ""),
+      focused_field: opts[:focused_field] || :search,
+      query_selected: Access.get(opts, :query_selected, true),
+      carets: Access.get(opts, :carets, %{}),
       case_sensitive: opts[:case_sensitive] || false,
       regex: opts[:regex] || false,
       hovered: nil
@@ -312,7 +333,7 @@ defmodule ScenicWidgets.SearchBar.State do
         y: y,
         w: @button_width,
         h: @bar_height,
-        tooltip: "Replace All"
+        tooltip: "Replace All (Ctrl+Alt+Enter)"
       }
     ]
   end

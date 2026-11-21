@@ -23,7 +23,7 @@ defmodule ScenicWidgets.FilePicker.Reducer do
       :key_down ->
         {:state, State.select_next(state)}
 
-      :key_enter ->
+      k when k in [:key_enter, :key_kpenter] ->
         # In save mode, Enter confirms the save if filename is valid
         if State.valid_filename?(state) do
           {:action, {:file_saved, State.save_path(state)}}
@@ -79,7 +79,20 @@ defmodule ScenicWidgets.FilePicker.Reducer do
       :key_down ->
         {:state, State.select_next(state)}
 
-      :key_enter ->
+      # As in every list (QA B-263).
+      :key_home ->
+        {:state, State.select_first(state)}
+
+      :key_end ->
+        {:state, State.select_last(state)}
+
+      :key_pagedown ->
+        {:state, State.select_page(state, :down)}
+
+      :key_pageup ->
+        {:state, State.select_page(state, :up)}
+
+      k when k in [:key_enter, :key_kpenter] ->
         case State.activate_selection(state) do
           {:directory, new_state} -> {:state, new_state}
           {:file, path} -> {:action, {:file_selected, path}}
@@ -96,6 +109,13 @@ defmodule ScenicWidgets.FilePicker.Reducer do
         :noop
     end
   end
+
+  # A held Up / Down / PgUp / PgDn repeats (key_state 2), as in every list
+  # (QA B-222, B-263). Enter, Backspace and Esc act on the press only: a held
+  # Enter must not open a file inside the folder its press just entered.
+  def process_input(%State{mode: :open} = state, {:key, {key, 2, mods}})
+      when key in [:key_up, :key_down, :key_pageup, :key_pagedown],
+      do: process_input(state, {:key, {key, 1, mods}})
 
   def process_input(%State{} = state, {:key, _}), do: :noop
 

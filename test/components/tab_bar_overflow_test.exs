@@ -62,6 +62,26 @@ defmodule ScenicWidgets.TabBarOverflowTest do
     assert released.dragging_tab_id == nil
   end
 
+  # QA B-379: a tab was sized by graphemes, but the driver draws one box per
+  # codepoint that has width, so the label ran into the ×.
+  test "a tab is as wide as its label is drawn, not as it counts graphemes" do
+    widths =
+      State.new(%{
+        frame: Widgex.Frame.new(pin: {0, 0}, size: {1000, 35}),
+        tabs: [
+          # A ZWJ family draws 3 boxes (the joiners none), 👍🏽 and a flag 2 each.
+          %{id: :emoji, label: "naïve 👨‍👩‍👧 👍🏽🇯🇵.txt", closeable: true},
+          %{id: :plain, label: "naïve FAM TNJP.txt", closeable: true},
+          # A combining accent draws no box of its own.
+          %{id: :combining, label: "café.txt", closeable: true},
+          %{id: :ascii, label: "cafe.txt", closeable: true}
+        ]
+      }).tab_widths
+
+    assert widths.emoji == widths.plain
+    assert widths.combining == widths.ascii
+  end
+
   defp state_with_tabs do
     frame = Widgex.Frame.new(pin: {0, 0}, size: {150, 35})
 

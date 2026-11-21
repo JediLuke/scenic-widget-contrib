@@ -176,7 +176,8 @@ defmodule ScenicWidgets.TabBar.State do
 
     tabs
     |> Enum.map(fn tab ->
-      text_width = String.length(tab.label) * char_width
+      # In drawn cells, not graphemes: 👍🏽 is one grapheme and two boxes (QA B-379).
+      text_width = ScenicWidgets.DisplayText.cells(tab.label) * char_width
       close_width = if tab.closeable, do: close_size, else: 0
       raw_width = text_width + padding + close_width
 
@@ -334,8 +335,11 @@ defmodule ScenicWidgets.TabBar.State do
       nil ->
         false
 
+      # Half a pixel of slack: the widths are sums of 0.6-em characters, and
+      # a tab scrolled flush to the edge ended 2e-13 past it, so the active
+      # tab lost its clickable ids (QA B-324).
       {x, _y, width, _height} ->
-        x >= 0 and x + width <= frame.size.width
+        x >= -0.5 and x + width <= frame.size.width + 0.5
     end
   end
 

@@ -22,6 +22,25 @@ defmodule ScenicWidgets.TextField.MatchingBraceTest do
     assert MatchingBrace.find(["plain"], {1, 3}) == nil
   end
 
+  # It runs on every render. Tokenising the whole document when the caret is
+  # not even beside a brace made each keystroke in a 100,000-line file take
+  # about 2 s (QA B-060). The second "line" here is not text: reading it
+  # crashes, so this passes only if find/2 stops at the caret's own line.
+  test "with no brace beside the caret, reads only the caret's line" do
+    assert MatchingBrace.find(["plain", :never_read], {1, 3}) == nil
+    assert MatchingBrace.find(["plain", :never_read], {1, 6}) == nil
+  end
+
+  # With the caret beside a brace it still tokenised the whole document:
+  # ~1.4 s a keystroke in a 100,000-line code file (QA B-354). The walk now
+  # stops at the partner, so lines past it are never read.
+  test "with a brace beside the caret, reads only as far as its partner" do
+    assert MatchingBrace.find(["a(b)", "c[d", "]", :never_read], {1, 2}) == {{1, 2}, {1, 4}}
+    assert MatchingBrace.find(["a(b)", "c[d", "]", :never_read], {2, 2}) == {{2, 2}, {3, 1}}
+    assert MatchingBrace.find([:never_read, "x{", "y}"], {3, 3}) == {{3, 2}, {2, 2}}
+    assert MatchingBrace.find([:never_read, "(z)"], {2, 4}) == {{2, 3}, {2, 1}}
+  end
+
   test "renderer keeps stable brace outlines and hides them when disabled" do
     state =
       State.new(%{

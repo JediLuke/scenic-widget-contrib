@@ -3,8 +3,11 @@ defmodule ScenicWidgets.TextField.Folding do
 
   @type folds :: MapSet.t(pos_integer())
 
+  # A blank line is never a header, as in `foldable_lines/1`: a fold stored on
+  # one draws nothing, yet Up/Down stepped over it (QA B-314).
   def foldable?(lines, line) do
     with current when is_binary(current) <- Enum.at(lines, line - 1),
+         false <- String.trim(current) == "",
          {_next_line, next} <- next_nonblank(lines, line + 1) do
       indent(next) > indent(current)
     else
@@ -39,6 +42,14 @@ defmodule ScenicWidgets.TextField.Folding do
 
   @doc "Return `{source_line, text, folded_child_count}` visible rows."
   def projection(lines, folds) do
+    if MapSet.size(folds) == 0,
+      do: lines |> Enum.with_index(1) |> Enum.map(fn {text, line} -> {line, text, 0} end),
+      else: folded_projection(lines, folds)
+  end
+
+  # Only a folded header hides lines, so the scan for headers is skipped when
+  # nothing is folded (it reads every line: ~40 ms per keystroke at 100k lines).
+  defp folded_projection(lines, folds) do
     foldable = foldable_lines(lines)
 
     lines
@@ -53,9 +64,68 @@ defmodule ScenicWidgets.TextField.Folding do
     end)
   end
 
+  @doc """
+  The header of the innermost block that contains `line`: the line itself
+  when it is a header (or blank), else the nearest line above it that is
+  indented less. Toggle Fold folds "the block containing the cursor" from
+  anywhere in its body (QA B-191).
+  """
+  def enclosing_header(lines, folds, line) do
+    text = Enum.at(lines, line - 1, "")
+
+    if MapSet.member?(folds, line) or foldable?(lines, line) or String.trim(text) == "" do
+      line
+    else
+      level = indent(text)
+
+      lines
+      |> Enum.take(line - 1)
+      |> Enum.with_index(1)
+      |> Enum.reverse()
+      |> Enum.find_value(line, fn {above, n} ->
+        if String.trim(above) != "" and indent(above) < level, do: n
+      end)
+    end
+  end
+
+  @doc "The outermost fold header that hides `line`, or nil when the line is drawn (QA B-189)."
+  def hiding_header(lines, folds, line) do
+    folds |> Enum.sort() |> Enum.find(&(line in hidden_range(lines, &1)))
+  end
+
   def reconcile_after_edit(folds, old_lines, new_lines) do
     if length(old_lines) == length(new_lines), do: folds, else: MapSet.new()
   end
+
+  @doc """
+  Folds that follow their blocks through an edit that added or removed lines
+  (QA B-179). The edit is the span between the lines the two versions share
+  at the start and at the end: a fold above it stays, one below it moves by
+  the line-count change, and one whose header line was itself edited goes.
+  """
+  def shift_after_edit(folds, old_lines, new_lines) do
+    old_count = length(old_lines)
+    new_count = length(new_lines)
+    prefix = common_prefix(old_lines, new_lines, 0)
+
+    suffix =
+      min(
+        common_prefix(Enum.reverse(old_lines), Enum.reverse(new_lines), 0),
+        min(old_count, new_count) - prefix
+      )
+
+    edit_end = old_count - suffix
+
+    for header <- folds,
+        header <= prefix or header > edit_end,
+        into: MapSet.new(),
+        do: if(header <= prefix, do: header, else: header + new_count - old_count)
+  end
+
+  defp common_prefix([same | old_rest], [same | new_rest], count),
+    do: common_prefix(old_rest, new_rest, count + 1)
+
+  defp common_prefix(_old, _new, count), do: count
 
   defp do_projection([], _folds, _foldable, acc), do: acc
 

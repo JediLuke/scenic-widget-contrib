@@ -9,6 +9,7 @@ defmodule ScenicWidgets.FilePicker.Renderer do
   alias Scenic.Primitives
   alias Scenic.Components
   alias Widgex.Frame
+  alias ScenicWidgets.DisplayText
   alias ScenicWidgets.FilePicker.State
 
   # Colors
@@ -144,8 +145,9 @@ defmodule ScenicWidgets.FilePicker.Renderer do
     {width, _height} = modal_frame.size.box
     {x, y} = modal_frame.pin.point
 
-    # Truncate path if too long
-    display_path = truncate_path(state.current_path, width - 36)
+    # Truncate path if too long; a newline in a folder name is drawn as ␊ on
+    # the one line (QA B-341)
+    display_path = state.current_path |> DisplayText.visible() |> truncate_path(width - 36)
 
     graph
     # Header background
@@ -204,7 +206,7 @@ defmodule ScenicWidgets.FilePicker.Renderer do
           state.scroll,
           list_frame,
           fn list_g ->
-            render_entries(list_g, state)
+            render_entries(list_g, state, list_width)
           end,
           id: :file_list_content
         )
@@ -217,16 +219,20 @@ defmodule ScenicWidgets.FilePicker.Renderer do
   end
 
   # Render all file/folder entries
-  defp render_entries(graph, %State{entries: entries, selected_index: selected_idx} = state) do
+  defp render_entries(
+         graph,
+         %State{entries: entries, selected_index: selected_idx} = state,
+         list_width
+       ) do
     entries
     |> Enum.with_index()
     |> Enum.reduce(graph, fn {entry, idx}, g ->
-      render_entry(g, entry, idx, idx == selected_idx, state)
+      render_entry(g, entry, idx, idx == selected_idx, state, list_width)
     end)
   end
 
   # Render a single entry (file or folder)
-  defp render_entry(graph, entry, idx, selected, state) do
+  defp render_entry(graph, entry, idx, selected, state, list_width) do
     y = idx * @item_height
 
     {bg_color, text_color} =
@@ -244,14 +250,15 @@ defmodule ScenicWidgets.FilePicker.Renderer do
     |> Primitives.group(
       fn g ->
         g
-        # Selection background
-        |> Primitives.rect({600, @item_height},
+        # Selection background, across the whole list: a fixed 600 px band
+        # stopped half way in a wide window (QA B-218)
+        |> Primitives.rect({list_width, @item_height},
           id: :"entry_bg_#{idx}",
           fill: bg_color
         )
         |> maybe_render_entry_icon(entry.type, text_color)
-        # Name
-        |> Primitives.text(entry.name,
+        # Name, on one line (QA B-341)
+        |> Primitives.text(DisplayText.visible(entry.name),
           id: :"entry_text_#{idx}",
           font_size: 14,
           fill: text_color,
@@ -347,6 +354,15 @@ defmodule ScenicWidgets.FilePicker.Renderer do
     )
   end
 
+  defp stem_length(filename), do: filename |> Path.rootname() |> String.length()
+
+  defp stem_selection(filename) do
+    case stem_length(filename) do
+      0 -> nil
+      length -> {{1, 1}, {1, length + 1}}
+    end
+  end
+
   # Render the filename text input
   defp render_filename_input(
          graph,
@@ -366,6 +382,12 @@ defmodule ScenicWidgets.FilePicker.Renderer do
         # displaced and made clicks miss; the component itself is translated.
         frame: Frame.new(pin: {0, 0}, size: {width, @input_height}),
         initial_text: filename,
+        # The stem selected (`notes` of `notes.txt`, all of `untitled-2`) and
+        # the caret at its end, so typing replaces the name and keeps the
+        # extension, as GTK and Sublime do (QA Q-003). At {1, 1} with no
+        # selection typing a name prefixed it (QA B-005).
+        initial_cursor: {1, stem_length(filename) + 1},
+        initial_selection: stem_selection(filename),
         mode: :single_line,
         input_mode: :direct,
         show_line_numbers: false,

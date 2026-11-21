@@ -4,11 +4,15 @@ defmodule ScenicWidgets.ConfirmDialog do
 
   Renders a centred dialog with a title, message, and a row of action buttons.
   Each button fires a `{:confirm_dialog_response, id, action}` event to the
-  parent scene when clicked. The same events are fired by keyboard shortcuts:
+  parent scene when clicked. From the keyboard:
 
-  - `s` / `Enter` on `:save` buttons — saves and closes
-  - `d`           on `:discard` buttons — discards and closes
-  - `Escape`      — equivalent to `:cancel`
+  - `Enter` (main or keypad) — fires the `:default` button, if one is given
+    (no Ctrl, Alt, Meta or Shift held). The default is drawn with a ring.
+    Give the SAFE choice as the default: `:cancel` on anything destructive.
+  - `Escape` — equivalent to `:cancel`
+
+  No letter key answers a dialog: keys typed straight after the dialog opens
+  (type-ahead) must never take a choice.
 
   ## Usage
 
@@ -18,7 +22,8 @@ defmodule ScenicWidgets.ConfirmDialog do
           frame:   scene_frame,
           title:   "Unsaved Changes",
           message: "Save changes to \\"my_file.txt\\" before closing?",
-          buttons: [{:save, "Save"}, {:discard, "Discard"}, {:cancel, "Cancel"}]
+          buttons: [{:save, "Save"}, {:discard, "Discard"}, {:cancel, "Cancel"}],
+          default: :save
         },
         id: :unsaved_prompt
       )
@@ -67,15 +72,16 @@ defmodule ScenicWidgets.ConfirmDialog do
   - `:title`   — binary title string
   - `:message` — binary body string
   - `:buttons` — non-empty list of `{atom, binary}` tuples
+  - `:default` — optional; the action Enter fires, one of the buttons'
 
   Extra keys are passed through unchanged.
   """
   @impl Scenic.Component
   def validate(%{frame: frame, title: title, message: message, buttons: buttons} = data)
       when is_map(frame) and is_binary(title) and is_binary(message) do
-    case validate_buttons(buttons) do
-      :ok -> {:ok, data}
-      {:error, msg} -> {:error, msg}
+    with :ok <- validate_buttons(buttons),
+         :ok <- validate_default(data) do
+      {:ok, data}
     end
   end
 
@@ -118,6 +124,16 @@ defmodule ScenicWidgets.ConfirmDialog do
   end
 
   defp validate_buttons(_), do: {:error, "ConfirmDialog :buttons must be a list"}
+
+  defp validate_default(%{default: default, buttons: buttons}) do
+    if action_present?(buttons, default) do
+      :ok
+    else
+      {:error, "ConfirmDialog :default #{inspect(default)} is not one of the buttons"}
+    end
+  end
+
+  defp validate_default(_data), do: :ok
 
   # ─────────────────────────────────────────────────
   # Public helpers (pure, testable without Scenic)
@@ -192,7 +208,9 @@ defmodule ScenicWidgets.ConfirmDialog do
       |> assign(data: data, id: id)
       |> push_graph(graph)
 
-    request_input(scene, [:key, :cursor_button])
+    # Clicks arrive through the buttons' own `input: :cursor_button`.
+    # Requesting :cursor_button as well delivered every click twice.
+    request_input(scene, [:key])
     capture_input(scene, [:key, :codepoint])
 
     {:ok, scene}
@@ -207,24 +225,10 @@ defmodule ScenicWidgets.ConfirmDialog do
     emit_response(scene, :cancel)
   end
 
-  def handle_input({:key, {:key_s, 1, _mods}}, _ctx, scene) do
-    data = scene.assigns.data
-
-    if action_present?(data.buttons, :save) do
-      emit_response(scene, :save)
-    else
-      {:noreply, scene}
-    end
-  end
-
-  def handle_input({:key, {:key_d, 1, _mods}}, _ctx, scene) do
-    data = scene.assigns.data
-
-    if action_present?(data.buttons, :discard) do
-      emit_response(scene, :discard)
-    else
-      {:noreply, scene}
-    end
+  # Enter takes the default button. Caps Lock and Num Lock are not chords.
+  def handle_input({:key, {key, 1, mods}}, _ctx, %{assigns: %{data: %{default: default}}} = scene)
+      when key in [:key_enter, :key_kpenter] do
+    if chord?(mods), do: {:noreply, scene}, else: emit_response(scene, default)
   end
 
   def handle_input({:cursor_button, {:btn_left, 1, _mods, coords}}, _ctx, scene) do
@@ -246,6 +250,8 @@ defmodule ScenicWidgets.ConfirmDialog do
   end
 
   def handle_input(_input, _ctx, scene), do: {:noreply, scene}
+
+  defp chord?(mods), do: Enum.any?(mods, &(&1 in [:ctrl, :alt, :meta, :shift]))
 
   # ─────────────────────────────────────────────────
   # Private rendering
@@ -273,7 +279,22 @@ defmodule ScenicWidgets.ConfirmDialog do
     )
     |> render_message(layout.lines, layout.x, layout.y, theme, id)
     |> render_buttons(data.buttons, layout.buttons, layout.x, layout.y, id, theme)
+    |> render_default_ring(data, layout, id, theme)
   end
+
+  # The button Enter fires gets a ring around it, so the keyboard choice is
+  # visible before it is taken.
+  defp render_default_ring(graph, %{default: default}, layout, id, theme) do
+    {_action, bx, by, bw, bh} = List.keyfind(layout.buttons, default, 0)
+
+    rrect(graph, {bw + 6, bh + 6, 6},
+      stroke: {2, Map.get(theme, :focus_ring, {235, 235, 240})},
+      translate: {layout.x + bx - 3, layout.y + by - 3},
+      id: :"#{id}_btn_#{default}_default"
+    )
+  end
+
+  defp render_default_ring(graph, _data, _layout, _id, _theme), do: graph
 
   defp render_message(graph, lines, x, y, theme, id) do
     lines
@@ -329,9 +350,24 @@ defmodule ScenicWidgets.ConfirmDialog do
     message
     |> String.split("\n", trim: false)
     |> Enum.flat_map(fn
-      "" -> [""]
-      paragraph -> wrap_words(String.split(paragraph), width, "", [])
+      "" ->
+        [""]
+
+      paragraph ->
+        wrap_words(
+          paragraph |> String.split() |> Enum.flat_map(&cut_word(&1, width)),
+          width,
+          "",
+          []
+        )
     end)
+  end
+
+  # A word wider than a line (a long file name, a path) has no space to break
+  # at: drawn whole it ran out past the dialog's edge (QA B-217). Cut it into
+  # line-sized pieces instead.
+  defp cut_word(word, width) do
+    word |> String.graphemes() |> Enum.chunk_every(width) |> Enum.map(&Enum.join/1)
   end
 
   defp wrap_words([], _width, "", acc), do: Enum.reverse(acc)
