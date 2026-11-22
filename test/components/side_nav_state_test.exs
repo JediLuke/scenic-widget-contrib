@@ -168,4 +168,28 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert updated.active_id == "renamed.txt"
     assert updated.expanded == state.expanded
   end
+
+  test "a host's new props keep the user's scroll and open folders" do
+    rows = fn n -> for i <- 1..n, do: %Item{id: "row-#{i}", title: "row #{i}", type: :page} end
+    tree = fn n -> [%Item{id: "all", title: "All", type: :group, children: rows.(n)}] end
+    frame = Frame.new(pin: {0, 0}, size: {200, 300})
+
+    state =
+      State.new(%{frame: frame, tree: tree.(100)})
+      |> State.toggle_expanded("all")
+
+    scrolled = %{state | scroll: %{state.scroll | offset_y: 1_200}}
+
+    updated =
+      ScenicWidgets.SideNav.Api.take_update(scrolled, %{
+        frame: frame,
+        tree: tree.(101),
+        active_id: "row-50"
+      })
+
+    assert updated.scroll.offset_y == 1_200
+    assert MapSet.member?(updated.expanded, "all")
+    assert updated.active_id == "row-50"
+    assert updated.scroll.content_height > scrolled.scroll.content_height
+  end
 end

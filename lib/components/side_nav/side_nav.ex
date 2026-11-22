@@ -139,6 +139,31 @@ defmodule ScenicWidgets.SideNav do
     {:ok, scene}
   end
 
+  @doc """
+  Take new props from a host that re-renders with the navigator named
+  (`Scenic.Primitive.Component.add_to_graph/3`).
+
+  Without this, Scenic re-runs `init/3` in the same process, so every
+  re-render of the host put the list back at its first row and closed the
+  folders the user had opened. The new tree and active item are taken in
+  place (`Api.take_update/2`); scroll, expansion and selection survive.
+  """
+  @impl Scenic.Scene
+  def handle_update(data, _opts, scene) do
+    {:ok, data} = validate(data)
+    new_state = Api.take_update(scene.assigns.state, data)
+    graph = Renderizer.initial_render(Graph.build(), new_state)
+
+    scene =
+      scene
+      |> assign(state: new_state, graph: graph)
+      |> push_graph(graph)
+
+    register_semantic_elements(scene, new_state)
+
+    {:noreply, scene}
+  end
+
   @impl Scenic.Scene
   def handle_put({:set_active, item_id}, scene) do
     state = scene.assigns.state

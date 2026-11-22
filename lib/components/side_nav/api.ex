@@ -23,6 +23,19 @@ defmodule ScenicWidgets.SideNav.Api do
   alias ScenicWidgets.SideNav.{State, Item}
 
   @doc """
+  Fold a host's new props into a running navigator, as `handle_update/3`
+  does when the host re-renders: the tree and the active item are the
+  host's; the scroll offset, the expanded folders and the selection stay
+  the user's. The frame and the theme are taken at init only
+  (`{:update_frame, _}` and `{:set_theme, _}` change them in place).
+  """
+  def take_update(%State{} = state, %{tree: tree} = data) do
+    state
+    |> update_tree(tree)
+    |> set_active(Map.get(data, :active_id))
+  end
+
+  @doc """
   Set the active (selected) item.
   Automatically expands ancestors to make it visible.
   """
