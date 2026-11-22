@@ -19,6 +19,12 @@ defmodule ScenicWidgets.DatePicker do
   Sends to parent:
   - `{:date_selected, id, %Date{}}` - When a date is selected
   - `{:date_cleared, id}` - When the date is cleared
+  - `{:date_picker_closed, id}` - Whenever an open calendar closes, by any
+    route: a day, Clear, Escape, a press outside, another key, or the host's
+    `:close`. It comes before `:date_selected` or `:date_cleared`. Opening
+    the calendar takes the keyboard from whatever had it, so a host that
+    typed in a field before the press gives the field its keyboard back on
+    this event; without it, a host learns of only two of the six routes.
 
   ## Input while open
 
@@ -222,6 +228,7 @@ defmodule ScenicWidgets.DatePicker do
     # month, or today's: not the month left on screen last time.
     month = Date.beginning_of_month(state.selected || today(state))
     new_state = %{state | open: false, display_month: month}
+    send_parent_event(scene, {:date_picker_closed, state.id})
     scene |> assign(state: new_state) |> push_graph(render(new_state))
   end
 
