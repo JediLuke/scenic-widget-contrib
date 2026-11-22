@@ -603,10 +603,14 @@ defmodule ScenicWidgets.TextField do
             clipboard_error(scene, :copy, reason)
         end
 
+      # A cut is an edit as well as a copy. Hosts learn a field's content from
+      # :text_changed (every other edit sends it), so without the second event
+      # a cut that is the last edit before a save is silently lost.
       {:event, {:clipboard_cut, _id, text}, new_state} ->
         case clipboard_copy(text) do
           :ok ->
             send_parent_event(scene, {:clipboard_cut, state.id, text})
+            send_parent_event(scene, {:text_changed, state.id, State.get_text(new_state)})
             update_scene(scene, state, new_state)
 
           {:error, reason} ->
