@@ -12,12 +12,30 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     field = type(field("stored", editable: true, focused: true), " draft")
     assert field.lines == ["stored draft"]
 
-    updated = State.take_update(field, field("stored", editable: true, focused: false))
+    updated = State.take_update(field, field("stored", editable: true, focused: true))
 
     assert updated.lines == ["stored draft"]
     assert updated.cursor == field.cursor
     assert updated.undo_stack == field.undo_stack
+  end
+
+  test "a host repeating the focus it gave leaves the field's own focus alone" do
+    clicked_away = %{field("x", editable: true, focused: true) | focused: false}
+
+    updated = State.take_update(clicked_away, field("x", editable: true, focused: true))
+
     refute updated.focused
+  end
+
+  test "a host changing the focus it asks for moves it" do
+    field = field("x", editable: true, focused: false)
+
+    assert State.take_update(field, field("x", editable: true, focused: true)).focused
+
+    refute State.take_update(
+             %{field | seeded_focused: true, focused: true},
+             field("x", editable: true, focused: false)
+           ).focused
   end
 
   test "a draft survives a second update, since the host still gives the old text" do

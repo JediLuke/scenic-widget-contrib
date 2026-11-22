@@ -21,6 +21,8 @@ defmodule ScenicWidgets.TextField.State do
     # The lines the host last gave (`:initial_text`). A field whose lines
     # differ from these holds a draft the host has not seen saved.
     :seeded_lines,
+    # The focus the host last asked for (`:focused`).
+    :seeded_focused,
     # {line, col} tuple (1-indexed)
     :cursor,
     # Component ID (for events)
@@ -271,6 +273,7 @@ defmodule ScenicWidgets.TextField.State do
       frame: frame,
       lines: lines,
       seeded_lines: lines,
+      seeded_focused: Map.get(data, :focused, false),
       cursor: Map.get(data, :initial_cursor, {1, 1}),
       id: Map.get(data, :id),
 
@@ -621,11 +624,16 @@ defmodule ScenicWidgets.TextField.State do
   when a host re-renders a field it names.
 
   `fresh` is `new/1` of the new props. The host's props win (frame, colours,
-  font, editable, focused), with one exception: the text. A field still
-  being edited whose lines differ from what the host last gave holds a
-  draft the host has not seen saved, and it keeps it, with its caret,
-  selection and undo history. Otherwise the host's text wins; when that
-  text is what the field already shows, the caret and history stay too.
+  font, editable), with two exceptions:
+
+  - the text. A field still being edited whose lines differ from what the
+    host last gave holds a draft the host has not seen saved, and it keeps
+    it, with its caret, selection and undo history. Otherwise the host's
+    text wins; when that text is what the field already shows, the caret
+    and history stay too.
+  - the focus. A click moves focus without the host, so a host repeating
+    the focus it asked for last time is not asking to move it: the field
+    keeps its own. Only a change in what the host asks for moves it.
 
   The scroll is carried over and its timer reference kept; the caller
   recomputes the layout and starts or stops the timer.
@@ -648,12 +656,15 @@ defmodule ScenicWidgets.TextField.State do
         fresh
       end
 
+    focused = if fresh.focused == old.seeded_focused, do: old.focused, else: fresh.focused
+
     %{
       state
       | scroll: old.scroll,
         cursor_timer: old.cursor_timer,
         cursor_visible: old.cursor_visible,
-        focus_time: if(old.focused and fresh.focused, do: old.focus_time, else: fresh.focus_time)
+        focused: focused,
+        focus_time: if(old.focused and focused, do: old.focus_time, else: fresh.focus_time)
     }
   end
 
