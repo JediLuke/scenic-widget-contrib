@@ -192,4 +192,32 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert updated.active_id == "row-50"
     assert updated.scroll.content_height > scrolled.scroll.content_height
   end
+
+  test "a host's new frame resizes the navigator and keeps its scroll, clamped" do
+    rows = for i <- 1..100, do: %Item{id: "row-#{i}", title: "row #{i}", type: :page}
+    tree = [%Item{id: "all", title: "All", type: :group, children: rows}]
+    tall = Frame.new(pin: {0, 0}, size: {200, 1_300})
+    short = Frame.new(pin: {0, 0}, size: {200, 800})
+
+    state =
+      State.new(%{frame: tall, tree: tree})
+      |> State.toggle_expanded("all")
+
+    scrolled = %{state | scroll: %{state.scroll | offset_y: 300}}
+
+    shorter = ScenicWidgets.SideNav.Api.take_update(scrolled, %{frame: short, tree: tree})
+
+    assert shorter.frame == short
+    assert shorter.scroll.viewport_height == 800
+    assert shorter.scroll.offset_y == 300
+    assert MapSet.member?(shorter.expanded, "all")
+
+    # Scrolled to the bottom of a short frame, a taller one clamps the offset.
+    bottom = %{shorter | scroll: %{shorter.scroll | offset_y: Widgex.Scroll.ScrollState.max_offset_y(shorter.scroll)}}
+    taller = ScenicWidgets.SideNav.Api.take_update(bottom, %{frame: tall, tree: tree})
+
+    assert taller.scroll.viewport_height == 1_300
+    assert taller.scroll.offset_y == Widgex.Scroll.ScrollState.max_offset_y(taller.scroll)
+    assert taller.scroll.offset_y < bottom.scroll.offset_y
+  end
 end

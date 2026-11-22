@@ -56,7 +56,7 @@ defmodule ScenicWidgets.SideNav do
 
   alias ScenicWidgets.SideNav.{State, Renderizer, Reducer, Api, Item}
   alias Scenic.Graph
-  alias Widgex.Scroll.{Drag, ScrollState}
+  alias Widgex.Scroll.Drag
 
   # Pointer travel, in pixels, before a press becomes a drag rather than a click.
   @drag_threshold 6
@@ -146,7 +146,8 @@ defmodule ScenicWidgets.SideNav do
   Without this, Scenic re-runs `init/3` in the same process, so every
   re-render of the host put the list back at its first row and closed the
   folders the user had opened. The new tree and active item are taken in
-  place (`Api.take_update/2`); scroll, expansion and selection survive.
+  place (`Api.take_update/2`), and so is a new frame (a host's window
+  resize) or theme; scroll, expansion and selection survive.
   """
   @impl Scenic.Scene
   def handle_update(data, _opts, scene) do
@@ -246,19 +247,7 @@ defmodule ScenicWidgets.SideNav do
   end
 
   def handle_put({:update_frame, frame}, scene) do
-    state = scene.assigns.state
-
-    resized_scroll = ScrollState.update_viewport_size(state.scroll, frame)
-
-    new_scroll =
-      %{
-        resized_scroll
-        | offset_x: min(resized_scroll.offset_x, ScrollState.max_offset_x(resized_scroll)),
-          offset_y: min(resized_scroll.offset_y, ScrollState.max_offset_y(resized_scroll))
-      }
-      |> State.sync_scrollbar_visibility()
-
-    new_state = %{state | frame: frame, scroll: new_scroll}
+    new_state = Api.resize(scene.assigns.state, frame)
     graph = Renderizer.initial_render(Graph.build(), new_state)
 
     scene =

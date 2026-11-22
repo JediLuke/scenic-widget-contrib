@@ -21,18 +21,43 @@ defmodule ScenicWidgets.SideNav.Api do
   use Widgex.Scrollable, direction: :vertical
 
   alias ScenicWidgets.SideNav.{State, Item}
+  alias Widgex.Scroll.ScrollState
 
   @doc """
   Fold a host's new props into a running navigator, as `handle_update/3`
-  does when the host re-renders: the tree and the active item are the
-  host's; the scroll offset, the expanded folders and the selection stay
-  the user's. The frame and the theme are taken at init only
-  (`{:update_frame, _}` and `{:set_theme, _}` change them in place).
+  does when the host re-renders: the frame, the theme, the tree and the
+  active item are the host's; the scroll offset (clamped to a new frame),
+  the expanded folders and the selection stay the user's.
+
+  The frame and theme go in first, so the tree's bounds and content size
+  are measured against them.
   """
-  def take_update(%State{} = state, %{tree: tree} = data) do
+  def take_update(%State{} = state, %{frame: frame, tree: tree} = data) do
     state
+    |> resize(frame)
+    |> Map.put(:theme, Map.merge(state.theme, Map.get(data, :theme, %{})))
     |> update_tree(tree)
     |> set_active(Map.get(data, :active_id))
+  end
+
+  @doc """
+  Give the navigator a new frame, keeping its scroll offset where the new
+  viewport still allows it (a shorter frame clamps it).
+  """
+  def resize(%State{frame: frame} = state, frame), do: state
+
+  def resize(%State{} = state, frame) do
+    resized_scroll = ScrollState.update_viewport_size(state.scroll, frame)
+
+    new_scroll =
+      %{
+        resized_scroll
+        | offset_x: min(resized_scroll.offset_x, ScrollState.max_offset_x(resized_scroll)),
+          offset_y: min(resized_scroll.offset_y, ScrollState.max_offset_y(resized_scroll))
+      }
+      |> State.sync_scrollbar_visibility()
+
+    %{state | frame: frame, scroll: new_scroll}
   end
 
   @doc """
