@@ -58,7 +58,32 @@ defmodule ScenicWidgets.TextField.Renderer do
     |> render_background(state)
     |> render_border(state)
     |> render_gutter_and_content(state)
+    |> render_hit_target(state)
   end
+
+  @doc """
+  The id of the clear rect a `hit_test_press: true` field draws over its
+  frame. A press the ViewPort routes to the field reports this id as its
+  context only when that rect is the topmost thing with input under the
+  pointer, so anything drawn over the field (a modal's scrim, a dialog's
+  button) keeps the press.
+  """
+  def hit_target_id, do: :text_field_hit
+
+  # Drawn last, over the field's own primitives. `:cursor_pos` only: the field
+  # already hears every move, so a hovered field hears each twice, and each
+  # `:cursor_pos` clause computes from the position alone. An
+  # `input:` with `:cursor_button` would deliver every press twice, once by
+  # the hit test and once by the field's `request_input`.
+  defp render_hit_target(graph, %State{hit_test_press: true, frame: frame}) do
+    Primitives.rect(graph, {frame.size.width, frame.size.height},
+      fill: :clear,
+      id: hit_target_id(),
+      input: [:cursor_pos]
+    )
+  end
+
+  defp render_hit_target(graph, _state), do: graph
 
   @doc """
   Materializes the folded and wrapped display projection when its inputs change.

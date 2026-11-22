@@ -66,6 +66,8 @@ defmodule ScenicWidgets.TextField.State do
     :border_sides,
     # Host says an overlay (menu/dialog) owns the pointer — ignore clicks
     :overlay_open,
+    # Take a press only where the hit test gives it to this field
+    :hit_test_press,
     # Right-click menu anchored in the line-number gutter.
     :gutter_menu,
     :gutter_menu_theme,
@@ -295,6 +297,7 @@ defmodule ScenicWidgets.TextField.State do
       placeholder: Map.get(data, :placeholder),
       border_sides: Map.get(data, :border_sides, [:top, :right, :bottom, :left]),
       overlay_open: Map.get(data, :overlay_open, false),
+      hit_test_press: Map.get(data, :hit_test_press, false),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
       fold_level: Map.get(data, :fold_level, 1),

@@ -138,6 +138,17 @@ defmodule ScenicWidgets.TextField do
         id: :command_bar
       )
 
+  ## Presses under something else (`hit_test_press: true`)
+
+  The field requests every press (so a press elsewhere blurs it), which
+  means it also hears presses on whatever is drawn over it: a modal's scrim,
+  a dialog's button. With `hit_test_press: true` in its data it draws a
+  clear hit target over its frame and focuses, moves the caret or starts a
+  drag only on a press the ViewPort's hit test gives that target; any other
+  press is handled as one outside the field. Off by default, because a host
+  that draws a transparent input-carrying shape over its field would stop
+  every press reaching it.
+
   ## Events (direct/store_backed modes only)
 
   - `{:text_changed, id, full_text}` - Text content changed
@@ -294,14 +305,14 @@ defmodule ScenicWidgets.TextField do
 
   # ===== INPUT HANDLING (Phase 2) =====
 
-  def handle_input(input, _context, scene) do
+  def handle_input(input, context, scene) do
     state = scene.assigns.state
 
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
     # door input comes through, means every clause below can say [:ctrl] and be
     # right on both platforms — rather than every clause having to say "or the
     # other one" and one of them eventually forgetting to.
-    input = normalize_modifiers(input)
+    input = input |> normalize_modifiers() |> hit_press(state, context)
 
     # CRITICAL: Only process keyboard input if focused AND editable
     # This prevents unfocused/read-only TextFields from stealing input
@@ -485,6 +496,20 @@ defmodule ScenicWidgets.TextField do
     do: {:key, {key, action, ScenicWidgets.PrimaryModifier.normalize(mods)}}
 
   defp normalize_modifiers(input), do: input
+
+  # The field requests every press, so it hears presses meant for whatever is
+  # drawn over it. With `hit_test_press: true` a press whose context is not the
+  # field's own hit target is someone else's: it is handled as a press far
+  # outside the field, which blurs a focused field (as any outside press does)
+  # and never focuses, moves the caret or starts a drag.
+  # `:text_field_hit` is `Renderer.hit_target_id/0` (a guard can't call it).
+  @elsewhere {-1.0e9, -1.0e9}
+  @doc false
+  def hit_press({:cursor_button, {:btn_left, 1, mods, _xy}}, %State{hit_test_press: true}, id)
+      when id != :text_field_hit,
+      do: {:cursor_button, {:btn_left, 1, mods, @elsewhere}}
+
+  def hit_press(input, _state, _context), do: input
 
   defp do_handle_input(input, scene) do
     state = scene.assigns.state
