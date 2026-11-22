@@ -781,7 +781,6 @@ defmodule ScenicWidgets.TextField do
   # panes can hold the keyboard at once and every keystroke is typed twice —
   # once into the document, once into a search field.
   defp announce_focus_taken(scene, %State{focused: false}, %State{focused: true} = new_state) do
-    if new_state.editable, do: capture_input(scene, :codepoint)
     send_parent_event(scene, {:focus_taken, new_state.id})
   end
 
@@ -790,14 +789,12 @@ defmodule ScenicWidgets.TextField do
   def handle_put(:focus, scene) do
     # Focus the text field
     state = State.focus(scene.assigns.state)
-    if state.editable, do: capture_input(scene, :codepoint)
     update_scene(scene, scene.assigns.state, state)
   end
 
   def handle_put(:blur, scene) do
     # Blur the text field
     state = State.blur(scene.assigns.state)
-    if state.editable, do: release_input(scene, :codepoint)
     update_scene(scene, scene.assigns.state, state)
   end
 
@@ -1190,6 +1187,7 @@ defmodule ScenicWidgets.TextField do
   # ===== HELPER FUNCTIONS =====
 
   defp update_scene(scene, old_state, new_state) do
+    sync_codepoint_capture(scene, old_state, new_state)
     old_state = Renderer.prepare_display_cache(old_state)
 
     # Whatever moved the scroll (wheel, cursor-follow, a jump to a search
@@ -1220,6 +1218,34 @@ defmodule ScenicWidgets.TextField do
 
     {:noreply, scene}
   end
+
+  # Typed characters go to whoever holds the :codepoint capture, and only to
+  # the top of Scenic's capture stack. So the capture must follow focus on
+  # every route that changes it: a click inside (focus gained), a click
+  # outside (focus lost), a host's `put_child(id, %{focused: …})`, `:focus`
+  # and `:blur`. Every one of those ends here. If a field kept the capture
+  # after losing focus, it would sit on top of the stack and silently drop
+  # every character typed into the field the user is looking at, while that
+  # field still got its :key input (arrows, Enter, Ctrl+V) by request.
+  #
+  # Gaining it releases first, because Scenic will not move a pid that is
+  # already in the stack: without the release a field focused a second time
+  # could stay buried under one that was focused after it.
+  defp sync_codepoint_capture(scene, old_state, new_state) do
+    case {holds_keyboard?(old_state), holds_keyboard?(new_state)} do
+      {false, true} ->
+        release_input(scene, :codepoint)
+        capture_input(scene, :codepoint)
+
+      {true, false} ->
+        release_input(scene, :codepoint)
+
+      _unchanged ->
+        :ok
+    end
+  end
+
+  defp holds_keyboard?(%State{focused: focused, editable: editable}), do: focused and editable
 
   # ===== CLIPBOARD HELPERS =====
 
