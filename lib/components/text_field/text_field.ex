@@ -861,19 +861,7 @@ defmodule ScenicWidgets.TextField do
         end
       )
 
-    # Recompute EVERY frame-derived value, in dependency order. Missing one
-    # is subtle and severe: leaving the scroll's viewport dimensions stale
-    # after a frame change made the content area compute an empty visible
-    # region, so the gutter drew and the text did not.
-    new_state =
-      new_state
-      |> State.recalculate_line_number_width()
-      |> State.recalculate_scroll_viewport()
-      |> Reducer.update_scroll_content_size()
-      |> Map.put(:render_window, nil)
-      |> State.advance_render_window()
-
-    new_state = Renderer.prepare_display_cache(new_state)
+    new_state = relayout(new_state)
 
     graph = Renderer.initial_render(Scenic.Graph.build(), new_state)
 
@@ -940,6 +928,20 @@ defmodule ScenicWidgets.TextField do
     end
 
     update_scene(scene, state, new_state)
+  end
+
+  # Recompute EVERY frame-derived value, in dependency order. Missing one
+  # is subtle and severe: leaving the scroll's viewport dimensions stale
+  # after a frame change made the content area compute an empty visible
+  # region, so the gutter drew and the text did not.
+  defp relayout(state) do
+    state
+    |> State.recalculate_line_number_width()
+    |> State.recalculate_scroll_viewport()
+    |> Reducer.update_scroll_content_size()
+    |> Map.put(:render_window, nil)
+    |> State.advance_render_window()
+    |> Renderer.prepare_display_cache()
   end
 
   # ===== CURSOR BLINK TIMER =====
@@ -1260,6 +1262,65 @@ defmodule ScenicWidgets.TextField do
     send_parent_event(scene, {:clipboard_error, operation, reason})
     {:noreply, scene}
   end
+
+  # ===== UPDATE FROM THE HOST =====
+
+  @doc """
+  Take new props from a host that re-renders this field under a fixed name.
+
+  Without this, Scenic re-runs `init/3` in the same process: a second blink
+  timer starts (the first never stops), the text resets to the host's, and
+  a field made read-only keeps the keyboard it requested while editable.
+
+  A `:direct` field takes the new props in place (`State.take_update/2`): a
+  draft being edited survives, the blink timer and the keyboard follow
+  `editable`, and the typed-character capture follows focus. A field in
+  another input mode is torn down and initialised again, as before, minus
+  the leaks.
+  """
+  @impl Scenic.Scene
+  def handle_update(data, opts, scene) do
+    {:ok, data} = validate(data)
+    old_state = scene.assigns.state
+    fresh = State.new(data)
+
+    if old_state.input_mode == :direct and fresh.input_mode == :direct do
+      new_state = old_state |> State.take_update(fresh) |> relayout()
+      new_state = %{new_state | cursor_timer: blink_timer(old_state.cursor_timer, new_state)}
+
+      if new_state.editable != old_state.editable do
+        if new_state.editable do
+          request_input(scene, [:cursor_button, :cursor_pos, :key, :codepoint, :cursor_scroll])
+        else
+          request_input(scene, [:cursor_button, :cursor_pos, :cursor_scroll])
+        end
+      end
+
+      sync_codepoint_capture(scene, old_state, new_state)
+      graph = Renderer.initial_render(Graph.build(), new_state)
+
+      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+    else
+      if old_state.cursor_timer, do: :timer.cancel(old_state.cursor_timer)
+      if holds_keyboard?(old_state), do: release_input(scene, :codepoint)
+      if old_state.source, do: Scenic.PubSub.unsubscribe(old_state.source)
+      if old_state.highlight_source, do: Scenic.PubSub.unsubscribe(old_state.highlight_source)
+      {:ok, scene} = init(scene, data, opts)
+      {:noreply, scene}
+    end
+  end
+
+  defp blink_timer(nil, %State{editable: true} = state) do
+    {:ok, timer} = :timer.send_interval(state.cursor_blink_rate, :blink)
+    timer
+  end
+
+  defp blink_timer(timer, %State{editable: false}) when timer != nil do
+    :timer.cancel(timer)
+    nil
+  end
+
+  defp blink_timer(timer, _state), do: timer
 
   # ===== SCENIC CALLBACKS =====
 

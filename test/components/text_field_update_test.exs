@@ -1,0 +1,98 @@
+defmodule ScenicWidgets.TextField.UpdateTest do
+  use ExUnit.Case, async: true
+
+  alias ScenicWidgets.TextField.{Reducer, State}
+
+  # A host that names its field gets new props through handle_update/3
+  # (State.take_update/2) instead of a fresh field. Merlinex's cards re-render
+  # whenever another card is created or saved; before this, every re-render
+  # reset a draft being typed to the stored text.
+
+  test "an editing field keeps a draft the host has not seen saved" do
+    field = type(field("stored", editable: true, focused: true), " draft")
+    assert field.lines == ["stored draft"]
+
+    updated = State.take_update(field, field("stored", editable: true, focused: false))
+
+    assert updated.lines == ["stored draft"]
+    assert updated.cursor == field.cursor
+    assert updated.undo_stack == field.undo_stack
+    refute updated.focused
+  end
+
+  test "a draft survives a second update, since the host still gives the old text" do
+    field = type(field("stored", editable: true, focused: true), "!")
+    once = State.take_update(field, field("stored", editable: true, focused: false))
+    twice = State.take_update(once, field("stored", editable: true, focused: false))
+
+    assert twice.lines == ["stored!"]
+  end
+
+  test "a field made read-only takes the host's text (cancel, or a save)" do
+    field = type(field("stored", editable: true, focused: true), " draft")
+
+    updated = State.take_update(field, field("stored", editable: false, focused: false))
+
+    assert updated.lines == ["stored"]
+    refute updated.editable
+  end
+
+  test "an untouched field takes new text from the host" do
+    field = field("old", editable: true, focused: false)
+
+    updated = State.take_update(field, field("new", editable: true, focused: false))
+
+    assert updated.lines == ["new"]
+    assert updated.seeded_lines == ["new"]
+  end
+
+  test "an unchanged text keeps the caret where the user left it" do
+    field = %{field("same text", editable: true, focused: true) | cursor: {1, 3}}
+
+    updated = State.take_update(field, field("same text", editable: true, focused: true))
+
+    assert updated.cursor == {1, 3}
+  end
+
+  test "the host's frame and focus win, and the blink timer is carried for the caller" do
+    field = %{field("x", editable: true, focused: true) | cursor_timer: :a_timer}
+    wider = field("x", editable: true, focused: false, width: 500)
+
+    updated = State.take_update(field, wider)
+
+    assert updated.frame.size.width == 500
+    refute updated.focused
+    assert updated.cursor_timer == :a_timer
+  end
+
+  # Keys that arrive long after the focus (the reducer ignores a codepoint
+  # in the first moments after focus).
+  defp type(state, text) do
+    state = %{state | focus_time: nil}
+
+    text
+    |> String.graphemes()
+    |> Enum.reduce(state, fn char, acc ->
+      {:event, {:text_changed, _, _}, acc} = Reducer.process_input(acc, {:codepoint, {char, []}})
+      acc
+    end)
+  end
+
+  defp field(text, opts) do
+    State.new(%{
+      id: :title_field,
+      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {Keyword.get(opts, :width, 300), 30}}),
+      initial_text: text,
+      initial_cursor: {1, String.length(text) + 1},
+      mode: :single_line,
+      input_mode: :direct,
+      editable: Keyword.fetch!(opts, :editable),
+      focused: Keyword.fetch!(opts, :focused),
+      font: %{
+        name: :ibm_plex_mono,
+        size: 16,
+        path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+      }
+    })
+  end
+end

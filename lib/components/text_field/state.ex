@@ -18,6 +18,9 @@ defmodule ScenicWidgets.TextField.State do
     :placeholder,
     # List of strings: ["line 1", "line 2", ...]
     :lines,
+    # The lines the host last gave (`:initial_text`). A field whose lines
+    # differ from these holds a draft the host has not seen saved.
+    :seeded_lines,
     # {line, col} tuple (1-indexed)
     :cursor,
     # Component ID (for events)
@@ -267,6 +270,7 @@ defmodule ScenicWidgets.TextField.State do
     %__MODULE__{
       frame: frame,
       lines: lines,
+      seeded_lines: lines,
       cursor: Map.get(data, :initial_cursor, {1, 1}),
       id: Map.get(data, :id),
 
@@ -611,6 +615,47 @@ defmodule ScenicWidgets.TextField.State do
   # Public so unit tests can pin them directly; the component's handle_put/2
   # clauses are thin wrappers that also touch Scenic (capture/release input,
   # push the graph).
+
+  @doc """
+  Fold a host's new props into a running field, as `handle_update/3` does
+  when a host re-renders a field it names.
+
+  `fresh` is `new/1` of the new props. The host's props win (frame, colours,
+  font, editable, focused), with one exception: the text. A field still
+  being edited whose lines differ from what the host last gave holds a
+  draft the host has not seen saved, and it keeps it, with its caret,
+  selection and undo history. Otherwise the host's text wins; when that
+  text is what the field already shows, the caret and history stay too.
+
+  The scroll is carried over and its timer reference kept; the caller
+  recomputes the layout and starts or stops the timer.
+  """
+  def take_update(%__MODULE__{} = old, %__MODULE__{} = fresh) do
+    keep_draft? = old.editable and fresh.editable and old.lines != old.seeded_lines
+    keep_text? = keep_draft? or fresh.lines == old.lines
+
+    state =
+      if keep_text? do
+        %{
+          fresh
+          | lines: old.lines,
+            cursor: old.cursor,
+            selection: old.selection,
+            undo_stack: old.undo_stack,
+            redo_stack: old.redo_stack
+        }
+      else
+        fresh
+      end
+
+    %{
+      state
+      | scroll: old.scroll,
+        cursor_timer: old.cursor_timer,
+        cursor_visible: old.cursor_visible,
+        focus_time: if(old.focused and fresh.focused, do: old.focus_time, else: fresh.focus_time)
+    }
+  end
 
   @doc """
   This field now owns the keyboard.
