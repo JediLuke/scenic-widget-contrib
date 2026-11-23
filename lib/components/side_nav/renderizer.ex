@@ -113,6 +113,18 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       new_state.dragging and old_state.drag_pos != new_state.drag_pos ->
         move_drag_ghost(graph, new_state)
 
+      # Only the rows near the viewport are drawn (render_window/1), so the
+      # ring and the active row's accent bar can only be put where they belong
+      # by rebuilding, which costs a screenful of rows. Checked before scroll:
+      # a Down that auto-scrolls changes both, and the ring has to follow it.
+      old_state.focused_id != new_state.focused_id ||
+          old_state.active_id != new_state.active_id ->
+        initial_render(Graph.build(), new_state)
+
+      # Scrolled into rows that were not drawn: draw the new window.
+      render_window(old_state) != render_window(new_state) ->
+        initial_render(Graph.build(), new_state)
+
       # Scroll changed - use efficient transform update from Widgex.Scrollable
       scroll_changed?(old_state.scroll, new_state.scroll) ->
         graph
@@ -121,10 +133,8 @@ defmodule ScenicWidgets.SideNav.Renderizer do
           color: Map.get(new_state.theme, :scrollbar_color, {160, 160, 160})
         )
 
-      # Hover/focus/active changed - update individual item styling
+      # Hover/selection changed - update individual item styling
       old_state.hovered_id != new_state.hovered_id ||
-        old_state.focused_id != new_state.focused_id ||
-        old_state.active_id != new_state.active_id ||
           old_state.selected_ids != new_state.selected_ids ->
         update_item_states(graph, old_state, new_state)
 
@@ -268,18 +278,40 @@ defmodule ScenicWidgets.SideNav.Renderizer do
     )
   end
 
+  @doc """
+  The band of content-space y the graph holds rows for, as `{top, bottom}`.
+
+  A row is drawn only when it overlaps this band, so a tree of thousands of
+  items builds a graph of a few screenfuls of rows instead of all of them.
+  The band is a pure function of which viewport-high page the scroll offset
+  sits in: one page above that page to one page below it. A scroll that stays
+  inside the page moves the drawn rows by transform; one that crosses into
+  another page redraws (update_render/3).
+  """
+  def render_window(%State{scroll: scroll, frame: frame}) do
+    page_height = max(trunc(frame.size.height), 1)
+    page = div(max(trunc(scroll.offset_y), 0), page_height)
+    {(page - 1) * page_height, (page + 2) * page_height}
+  end
+
+  defp in_window?(%{y: y}, row_height, {top, bottom}), do: y + row_height > top and y < bottom
+
   # Recursively render tree structure
   defp render_tree(graph, items, state, depth) when is_list(items) do
+    render_tree(graph, items, state, depth, render_window(state))
+  end
+
+  defp render_tree(graph, items, state, depth, window) do
     Enum.reduce(items, graph, fn item, acc_graph ->
       item_id = Item.get_id(item)
       is_expanded = MapSet.member?(state.expanded, item_id)
 
       # Render this item
-      new_graph = render_item(acc_graph, item, state, depth, is_expanded)
+      new_graph = render_item(acc_graph, item, state, depth, is_expanded, window)
 
       # If expanded and has children, render children
       if is_expanded && Item.has_children?(item) do
-        render_tree(new_graph, Item.get_children(item), state, depth + 1)
+        render_tree(new_graph, Item.get_children(item), state, depth + 1, window)
       else
         new_graph
       end
@@ -298,11 +330,11 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   #
   # Scenic hit-testing: later primitives are "on top" and catch clicks first
   # So chevron rect is rendered AFTER row rect to intercept clicks in that area
-  defp render_item(graph, item, state, depth, is_expanded) do
+  defp render_item(graph, item, state, depth, is_expanded, window) do
     item_id = Item.get_id(item)
     bounds = Map.get(state.item_bounds, item_id)
 
-    if bounds do
+    if bounds && in_window?(bounds, state.theme.item_height, window) do
       theme = state.theme
       is_active = state.active_id == item_id
       is_selected = MapSet.member?(state.selected_ids, item_id)
