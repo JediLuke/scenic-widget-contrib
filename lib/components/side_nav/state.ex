@@ -58,6 +58,11 @@ defmodule ScenicWidgets.SideNav.State do
     :rename_replace_on_input,
     # Currently focused item (for keyboard nav)
     :focused_id,
+    # What a title wider than the frame does. `:scroll` (the default, Quillex's
+    # file tree) widens the content so the list scrolls sideways; `:truncate`
+    # keeps the content at the frame's width and cuts the title with "…", so
+    # there is no horizontal range for a wheel or a Down to move into.
+    :overflow_x,
     # Currently hovered item (for hover effects)
     :hovered_id,
     # MapSet of expanded node IDs
@@ -136,11 +141,12 @@ defmodule ScenicWidgets.SideNav.State do
 
     # Calculate item bounds to determine content height
     item_bounds = calculate_item_bounds(tree, theme, initial_expanded)
+    overflow_x = Map.get(data, :overflow_x, :scroll)
 
     content_width =
       tree
       |> calculate_content_width(theme, initial_expanded)
-      |> scroll_content_width(item_bounds, data.frame)
+      |> scroll_content_width(item_bounds, data.frame, overflow_x)
 
     content_height = scroll_content_height(item_bounds, content_width, data.frame)
 
@@ -167,6 +173,7 @@ defmodule ScenicWidgets.SideNav.State do
       rename_value: "",
       rename_replace_on_input: false,
       focused_id: Map.get(data, :focused_id),
+      overflow_x: overflow_x,
       expanded: initial_expanded,
       scroll:
         init_scroll(data.frame,
@@ -223,7 +230,11 @@ defmodule ScenicWidgets.SideNav.State do
   end
 
   @doc false
-  def scroll_content_width(content_width, item_bounds, frame) do
+  def scroll_content_width(content_width, item_bounds, frame, overflow_x \\ :scroll)
+
+  def scroll_content_width(_content_width, _item_bounds, frame, :truncate), do: frame.size.width
+
+  def scroll_content_width(content_width, item_bounds, frame, :scroll) do
     vertical_overflow? = calculate_content_height(item_bounds) > frame.size.height
     horizontal_overflow? = content_width > frame.size.width
 
@@ -334,7 +345,7 @@ defmodule ScenicWidgets.SideNav.State do
     content_width =
       state.tree
       |> calculate_content_width(state.theme, new_expanded)
-      |> scroll_content_width(new_bounds, state.frame)
+      |> scroll_content_width(new_bounds, state.frame, state.overflow_x)
 
     content_height = scroll_content_height(new_bounds, content_width, state.frame)
 
@@ -362,7 +373,7 @@ defmodule ScenicWidgets.SideNav.State do
       content_width =
         state.tree
         |> calculate_content_width(state.theme, new_expanded)
-        |> scroll_content_width(new_bounds, state.frame)
+        |> scroll_content_width(new_bounds, state.frame, state.overflow_x)
 
       content_height = scroll_content_height(new_bounds, content_width, state.frame)
 
@@ -389,7 +400,7 @@ defmodule ScenicWidgets.SideNav.State do
       content_width =
         state.tree
         |> calculate_content_width(state.theme, new_expanded)
-        |> scroll_content_width(new_bounds, state.frame)
+        |> scroll_content_width(new_bounds, state.frame, state.overflow_x)
 
       content_height = scroll_content_height(new_bounds, content_width, state.frame)
 
@@ -430,7 +441,7 @@ defmodule ScenicWidgets.SideNav.State do
     content_width =
       state.tree
       |> calculate_content_width(state.theme, new_expanded)
-      |> scroll_content_width(new_bounds, state.frame)
+      |> scroll_content_width(new_bounds, state.frame, state.overflow_x)
 
     content_height = scroll_content_height(new_bounds, content_width, state.frame)
 

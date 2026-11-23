@@ -148,7 +148,7 @@ defmodule ScenicWidgets.SideNav.Api do
     content_width =
       new_tree
       |> State.calculate_content_width(state.theme, new_expanded)
-      |> State.scroll_content_width(new_bounds, state.frame)
+      |> State.scroll_content_width(new_bounds, state.frame, state.overflow_x)
 
     content_height = State.scroll_content_height(new_bounds, content_width, state.frame)
 

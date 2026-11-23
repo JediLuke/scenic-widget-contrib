@@ -442,7 +442,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
                 translate: {text_x + 5, v_center + theme.font_size / 3}
               )
             else
-              Primitives.text(g2, Item.get_title(item),
+              Primitives.text(g2, row_title(state, item, row_width - text_x),
                 id: String.to_atom("item_text_#{item_id}"),
                 fill: text_fill,
                 font: theme.font,
@@ -585,4 +585,21 @@ defmodule ScenicWidgets.SideNav.Renderizer do
     font_size = theme.font_size
     -font_size / 3
   end
+
+  # The title as drawn. With `overflow_x: :truncate` a title wider than the
+  # room right of the chevron is cut with the menu bar's ellipsis and measure, since
+  # the list has no sideways range to show the rest in.
+  defp row_title(%{overflow_x: :truncate, theme: theme}, item, room) do
+    case ScenicWidgets.MenuBar.TextHelper.truncate_text(
+           Item.get_title(item),
+           room - theme.padding_right,
+           font: theme.font,
+           font_size: theme.font_size
+         ) do
+      {:ok, title} -> title
+      {:truncated, title} -> title
+    end
+  end
+
+  defp row_title(_state, item, _room), do: Item.get_title(item)
 end

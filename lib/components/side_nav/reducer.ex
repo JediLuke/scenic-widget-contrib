@@ -279,8 +279,11 @@ defmodule ScenicWidgets.SideNav.Reducer do
         state
 
       bounds ->
-        # Use scroll_to_show to make item visible with small margin
-        rect = {bounds.x, bounds.y, bounds.width, bounds.height}
+        # Bring the row into view vertically; sideways, only its indent's
+        # start. `bounds.width` is a fixed 280 less the indent, wider than
+        # most frames, so asking for all of it scrolled a 220-px sidebar 64 px
+        # left on a Down that needed no scroll at all (M-92).
+        rect = {bounds.x, bounds.y, 1, bounds.height}
         new_scroll = scroll_to_show(state.scroll, rect, 4)
         %{state | scroll: new_scroll}
     end
