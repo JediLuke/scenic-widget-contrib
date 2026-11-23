@@ -1276,6 +1276,46 @@ defmodule ScenicWidgets.TextField.State do
   end
 
   @doc """
+  After a frame change, re-fit the sideways scroll to the caret when the
+  width changed and the caret was in view before it.
+
+  The offset becomes the smallest one that shows the caret: a narrower frame
+  scrolls just far enough to keep it at the right edge, and a wider one
+  scrolls back towards the line's start (to 0 once the text before the caret
+  fits). Carrying the old offset over to a narrower field showed a slice
+  from the middle of the text with the caret out of view (TodoMe F-046).
+
+  A caret that was already off-screen (scrolled away from by hand) is left
+  where it is, as is everything when only the height changed or the text
+  wraps (a wrapped view never scrolls sideways).
+  """
+  def refit_caret_after_resize(%__MODULE__{} = old, %__MODULE__{} = new) do
+    cond do
+      new.scroll == nil or old.scroll == nil -> new
+      new.wrap_mode != :none -> new
+      old.frame.size.width == new.frame.size.width -> new
+      not caret_in_view_x?(old) -> new
+      true -> put_offset_x(new, max(0, caret_right_x(new) - new.frame.size.width + 10))
+    end
+  end
+
+  # The caret's x plus the text's inset, as `ensure_cursor_visible/1` keeps it
+  # in `[offset_x, offset_x + viewport_width - 10]`.
+  defp caret_right_x(%__MODULE__{cursor: {line, col}} = state),
+    do:
+      string_width(state, String.slice(get_line(state, line), 0, col - 1)) + text_x_offset(state)
+
+  defp caret_in_view_x?(%__MODULE__{scroll: scroll, frame: frame} = state) do
+    {line, col} = state.cursor
+    x = string_width(state, String.slice(get_line(state, line), 0, col - 1))
+    x >= scroll.offset_x and caret_right_x(state) <= scroll.offset_x + frame.size.width - 10
+  end
+
+  defp put_offset_x(%__MODULE__{scroll: scroll} = state, offset_x) do
+    %{state | scroll: %{scroll | offset_x: offset_x}, horizontal_scroll_offset: -offset_x}
+  end
+
+  @doc """
   Like `ensure_cursor_visible/1`, but a cursor that is OFF-screen is brought
   to the vertical middle of the viewport rather than to its nearest edge.
   Used for jumps the user did not steer by hand — landing on a search match —
