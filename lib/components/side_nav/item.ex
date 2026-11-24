@@ -390,6 +390,18 @@ defmodule ScenicWidgets.SideNav.Item do
   end
 
   @doc """
+  Every item in a tree, collapsed folders' children included, by id.
+  One walk of the tree, for a caller that looks up many ids.
+  """
+  def index_by_id(tree) when is_list(tree) do
+    Enum.reduce(tree, %{}, fn item, acc ->
+      # The first of a repeated id wins, as with find_by_id/2.
+      acc = Map.put_new(acc, item.id, item)
+      if has_children?(item), do: Map.merge(index_by_id(item.children), acc), else: acc
+    end)
+  end
+
+  @doc """
   Flatten a tree into a list of items (depth-first).
   """
   def flatten(tree) when is_list(tree) do

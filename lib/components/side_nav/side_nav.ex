@@ -1215,109 +1215,11 @@ defmodule ScenicWidgets.SideNav do
 
     # Only register if semantic tables are available
     if viewport.semantic_table && viewport.semantic_enabled do
-      # Register chevrons and text for each visible item
-      state.item_bounds
-      |> Enum.each(fn {item_id, bounds} ->
-        item = Item.find_by_id(state.tree, item_id)
-
-        if item do
-          has_children = Item.has_children?(item)
-          theme = state.theme
-
-          # Calculate positions matching render_item logic
-          depth = bounds.depth
-          indent_x = theme.padding_left + depth * theme.indent
-          chevron_area_width = theme.chevron_size + theme.chevron_margin
-
-          # Register chevron (if item has children)
-          if has_children do
-            chevron_id = String.to_atom("chevron_#{item_id}")
-
-            # Local bounds (within component)
-            local_left = indent_x
-            local_top = bounds.y
-
-            # Screen bounds (add component offset)
-            screen_left = offset_x + local_left
-            screen_top = offset_y + local_top
-
-            chevron_entry = %Scenic.Semantic.Compiler.Entry{
-              id: chevron_id,
-              type: :button,
-              module: nil,
-              parent_id: nil,
-              children: [],
-              local_bounds: %{
-                left: local_left,
-                top: local_top,
-                width: theme.chevron_size,
-                height: theme.item_height
-              },
-              screen_bounds: %{
-                left: screen_left,
-                top: screen_top,
-                width: theme.chevron_size,
-                height: theme.item_height
-              },
-              clickable: true,
-              focusable: false,
-              label: "Chevron for #{Item.get_title(item)}",
-              role: :toggle,
-              value: nil,
-              hidden: false,
-              z_index: 0
-            }
-
-            :ets.insert(viewport.semantic_table, {{scene_name, chevron_id}, chevron_entry})
-            :ets.insert(viewport.semantic_index, {chevron_id, {scene_name, chevron_id}})
-
-            Logger.debug(
-              "     ✅ Registered chevron: #{chevron_id} at screen (#{screen_left}, #{screen_top})"
-            )
-          end
-
-          # Register item text
-          text_id = String.to_atom("item_text_#{item_id}")
-
-          # Text starts after chevron area
-          local_text_left = indent_x + chevron_area_width
-          local_text_top = bounds.y
-          text_width = bounds.width - chevron_area_width
-
-          # Screen bounds
-          screen_text_left = offset_x + local_text_left
-          screen_text_top = offset_y + local_text_top
-
-          text_entry = %Scenic.Semantic.Compiler.Entry{
-            id: text_id,
-            type: :text,
-            module: nil,
-            parent_id: nil,
-            children: [],
-            local_bounds: %{
-              left: local_text_left,
-              top: local_text_top,
-              width: text_width,
-              height: theme.item_height
-            },
-            screen_bounds: %{
-              left: screen_text_left,
-              top: screen_text_top,
-              width: text_width,
-              height: theme.item_height
-            },
-            clickable: true,
-            focusable: false,
-            label: Item.get_title(item),
-            role: :link,
-            value: nil,
-            hidden: false,
-            z_index: 0
-          }
-
-          :ets.insert(viewport.semantic_table, {{scene_name, text_id}, text_entry})
-          :ets.insert(viewport.semantic_index, {text_id, {scene_name, text_id}})
-        end
+      state
+      |> semantic_entries({offset_x, offset_y})
+      |> Enum.each(fn %Scenic.Semantic.Compiler.Entry{id: id} = entry ->
+        :ets.insert(viewport.semantic_table, {{scene_name, id}, entry})
+        :ets.insert(viewport.semantic_index, {id, {scene_name, id}})
       end)
 
       Logger.debug("✅ SideNav semantic registration complete!")
@@ -1326,5 +1228,77 @@ defmodule ScenicWidgets.SideNav do
     end
 
     :ok
+  end
+
+  @doc false
+  # The semantic entries for every row with bounds: a chevron button for a
+  # row with children, and the row's text. Positions are screen positions,
+  # given the component's pin less its scroll (`offset`).
+  #
+  # Rows are looked up in one id → item map built once per call. Looking
+  # each row up with `Item.find_by_id/2` walked the tree from the top for
+  # every row, so a 2,500-row tree cost ~3 M calls on every row click
+  # (M-75).
+  def semantic_entries(%State{} = state, {offset_x, offset_y}) do
+    items = Item.index_by_id(state.tree)
+    theme = state.theme
+    chevron_area_width = theme.chevron_size + theme.chevron_margin
+
+    Enum.flat_map(state.item_bounds, fn {item_id, bounds} ->
+      case Map.fetch(items, item_id) do
+        {:ok, item} ->
+          indent_x = theme.padding_left + bounds.depth * theme.indent
+          local_text_left = indent_x + chevron_area_width
+          text_width = bounds.width - chevron_area_width
+
+          text_entry =
+            semantic_entry(
+              String.to_atom("item_text_#{item_id}"),
+              :text,
+              :link,
+              Item.get_title(item),
+              {local_text_left, bounds.y, text_width, theme.item_height},
+              {offset_x, offset_y}
+            )
+
+          if Item.has_children?(item) do
+            chevron_entry =
+              semantic_entry(
+                String.to_atom("chevron_#{item_id}"),
+                :button,
+                :toggle,
+                "Chevron for #{Item.get_title(item)}",
+                {indent_x, bounds.y, theme.chevron_size, theme.item_height},
+                {offset_x, offset_y}
+              )
+
+            [chevron_entry, text_entry]
+          else
+            [text_entry]
+          end
+
+        :error ->
+          []
+      end
+    end)
+  end
+
+  defp semantic_entry(id, type, role, label, {left, top, width, height}, {offset_x, offset_y}) do
+    %Scenic.Semantic.Compiler.Entry{
+      id: id,
+      type: type,
+      module: nil,
+      parent_id: nil,
+      children: [],
+      local_bounds: %{left: left, top: top, width: width, height: height},
+      screen_bounds: %{left: offset_x + left, top: offset_y + top, width: width, height: height},
+      clickable: true,
+      focusable: false,
+      label: label,
+      role: role,
+      value: nil,
+      hidden: false,
+      z_index: 0
+    }
   end
 end
