@@ -104,6 +104,17 @@ defmodule ScenicWidgets.IconMenu do
     # Register semantic elements for MCP automation
     register_semantic_elements(scene, state)
 
+    # A host that rebuilds this component while a menu is open (quillex does,
+    # on every chrome zoom) hands the open menu back in `data`. The menu was
+    # drawn open, and clicks still reached it, but the keyboard did not: the
+    # old process took its captures to the grave and the new one only ever
+    # captured on an open TRANSITION. Typing into a stepper's value box then
+    # went to whatever else held :codepoint — the document, silently.
+    scene =
+      if state.active_menu,
+        do: notify_dropdown_state(scene, %{active_menu: nil, dropdown_bounds: nil}, state),
+        else: scene
+
     {:ok, scene}
   end
 
@@ -161,14 +172,14 @@ defmodule ScenicWidgets.IconMenu do
   @impl Scenic.Scene
   def handle_put({:open_menu, menu_id}, scene) do
     state = scene.assigns.state
-    new_state = %{state | active_menu: menu_id}
+    new_state = %{state | active_menu: menu_id, editing: nil}
     update_scene_tuple(scene, state, new_state)
   end
 
   def handle_put({:close_menu}, scene) do
     scene = cancel_tooltip_timer(scene)
     state = scene.assigns.state
-    new_state = %{state | active_menu: nil, hovered_item: nil, tooltip: nil}
+    new_state = %{state | active_menu: nil, hovered_item: nil, tooltip: nil, editing: nil}
     update_scene_tuple(scene, state, new_state)
   end
 

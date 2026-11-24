@@ -21,6 +21,46 @@ defmodule ScenicWidgets.TextField.ReducerTest do
              Reducer.input_to_buffer_action(state, {:codepoint, {"s", []}})
   end
 
+  # A click on the FIRST row used to resolve to the end of the line: the
+  # rows "before" it were sliced as 0..-1//1, which is every row.
+  test "a click on the first row lands where it was aimed" do
+    state = store_backed_field("Hello world")
+
+    assert {1, 3} = ScenicWidgets.TextField.Renderer.display_to_source_cursor(state, {1, 3})
+    assert {1, col} = State.click_to_cursor(state, {30, 10})
+    assert col in 2..5, "x=30 is inside 'Hello', got column #{col}"
+  end
+
+  # Double-click selects the word, cursor at the word's START: the range is
+  # sent end-first because the store puts its cursor at the second position.
+  test "store-backed double-click selects the word with the cursor at its start" do
+    state = store_backed_field("Hello world")
+    click = {:cursor_button, {:btn_left, 1, [], {30, 10}}}
+
+    assert {:click_move_cursor, clicked, {:set_cursor, {1, col}}} =
+             Reducer.input_to_buffer_action(state, click)
+
+    assert col in 2..5, "the click should land inside 'Hello', got column #{col}"
+
+    assert {:double_click_select, _, {:select_range, {1, 6}, {1, 1}}} =
+             Reducer.input_to_buffer_action(clicked, click)
+  end
+
+  defp store_backed_field(text) do
+    State.new(%{
+      id: :editor,
+      frame: Widgex.Frame.new(%{pin: {0, 0}, size: {400, 60}}),
+      initial_text: text,
+      input_mode: :store_backed,
+      focused: true,
+      font: %{
+        name: :ibm_plex_mono,
+        size: 16,
+        path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+      }
+    })
+  end
+
   # The search pane's fields run in direct mode. Ctrl+V there used to paste
   # AND type a "v", because the codepoint the driver reports alongside the
   # chord was inserted as text.

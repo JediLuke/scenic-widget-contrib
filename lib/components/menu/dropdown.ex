@@ -372,6 +372,8 @@ defmodule ScenicWidgets.Menu.Dropdown do
     hovered = Keyword.get(opts, :hovered)
     hovered_select_option = Keyword.get(opts, :hovered_select_option)
     hovered_node = Keyword.get(opts, :hovered_node)
+    # A stepper whose value is being typed: `%{item_id: id, text: "150"}`.
+    editing = Keyword.get(opts, :editing)
     show_shortcuts = Keyword.get(opts, :show_shortcuts, true)
     id = Keyword.get(opts, :id, :dropdown_group)
 
@@ -394,6 +396,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
               hovered,
               hovered_node,
               hovered_select_option,
+              editing,
               show_shortcuts
             )
           end,
@@ -441,12 +444,14 @@ defmodule ScenicWidgets.Menu.Dropdown do
          hovered_item,
          hovered_node,
          hovered_select_option,
+         editing,
          show_shortcuts
        ) do
     padding = theme.dropdown_padding
 
     # Space reserved for checkmark on the left
-    checkmark_width = 28
+    scale = ui_scale(theme)
+    checkmark_width = 28 * scale
 
     Enum.reduce(items, graph, fn item, acc ->
       item_id = Model.get_item_id(item)
@@ -515,7 +520,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
             # not nothing either, so it reads as part of the label.
             g =
               if is_toggle,
-                do: toggle_box(g, 8, row_height / 2, is_checked, text_color),
+                do: toggle_box(g, 8 * scale, row_height / 2, is_checked, text_color, scale),
                 else: g
 
             cond do
@@ -537,7 +542,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
                 )
 
               match?(%Model.Stepper{}, item) ->
-                render_stepper(g, item, row_width, text_color, theme)
+                render_stepper(g, item, row_width, text_color, theme, editing)
 
               match?(%Model.Slider{}, item) ->
                 render_slider(
@@ -611,44 +616,154 @@ defmodule ScenicWidgets.Menu.Dropdown do
     end)
   end
 
-  defp render_stepper(graph, stepper, row_width, text_color, theme) do
-    baseline = theme.dropdown_item_height / 2 + theme.dropdown_font_size / 3
+  @doc """
+  How wide a stepper's controls are, together — both buttons, the value box,
+  and the gaps. `IconMenu.State.dropdown_width` reserves this so the menu is
+  born wide enough for them; the controls scale with the chrome, so the menu
+  has to as well.
+  """
+  def stepper_controls_width(theme) do
+    {button, value_width, gap} = stepper_control_sizes(theme)
+    button * 2 + value_width + gap * 2
+  end
+
+  defp stepper_control_sizes(theme) do
+    fs = theme.dropdown_font_size
+    # Four characters of a mono face — "400%" — with air either side.
+    {round(fs * 2.15), round(fs * 3.7), round(fs * 0.3)}
+  end
+
+  @doc """
+  Where a stepper's controls sit in a row `row_width` wide.
+
+  Sized from the theme's dropdown type, so the buttons and the value box grow
+  with the chrome instead of staying 28 pixels wide under a 52pt "200%".
+  `IconMenu.Reducer` reads the same layout to decide what a click landed on;
+  the two agreeing is what puts the buttons where they look like they are at
+  every zoom.
+  """
+  @base_dropdown_font_size 13
+
+  @doc """
+  How much bigger than its default the dropdown is drawn: the ratio of the
+  theme's font size to the default 13pt. Everything drawn from fixed pixel
+  values — tick boxes, the slider's track and thumb, the label inset beside a
+  toggle — takes this, so zooming the chrome grows the controls with the
+  text instead of leaving 11px boxes beside 40px labels.
+  """
+  def ui_scale(theme), do: theme.dropdown_font_size / @base_dropdown_font_size
+
+  @doc "Where a slider's track starts inside its row; the reducer's drag math reads the same value."
+  def slider_track_inset(theme), do: 10 * ui_scale(theme)
+
+  def stepper_layout(theme, row_width) do
+    {button, value_width, gap} = stepper_control_sizes(theme)
+    x = row_width - stepper_controls_width(theme) - 8
+
+    %{
+      minus: {x, button},
+      value: {x + button + gap, value_width},
+      plus: {x + button + gap + value_width + gap, button},
+      button_height: round(theme.dropdown_font_size * 1.7)
+    }
+  end
+
+  # The value sits in a box that reads as a field, because it is one: a click
+  # on it turns it into a text entry, so a person can go straight to 400%
+  # instead of pressing plus thirty times. While it is being typed the box
+  # takes the accent border and shows a caret; a just-opened field shows its
+  # current value selected, so the first digit typed replaces it.
+  defp render_stepper(graph, stepper, row_width, text_color, theme, editing) do
+    fs = theme.dropdown_font_size
+    baseline = theme.dropdown_item_height / 2 + fs / 3
     center_y = theme.dropdown_item_height / 2
-    controls_width = 116
-    controls_x = row_width - controls_width - 8
+    layout = stepper_layout(theme, row_width)
+    {minus_x, button} = layout.minus
+    {value_x, value_width} = layout.value
+    {plus_x, _} = layout.plus
+    button_height = layout.button_height
     button_fill = Map.get(theme, :stepper_button_bg, {72, 78, 92})
+    arm = fs * 0.38
+    stroke = max(1.6, fs * 0.12)
+
+    edit =
+      case editing do
+        %{item_id: id} = edit when id == stepper.id -> edit
+        _ -> nil
+      end
 
     graph
     |> Primitives.text(stepper.label,
       id: {:stepper_label, stepper.id},
       fill: text_color,
       font: theme.font,
-      font_size: theme.dropdown_font_size,
+      font_size: fs,
       translate: {8, baseline}
     )
-    |> Primitives.rrect({28, 22, 4},
+    |> Primitives.rrect({button, button_height, 4},
       id: {:stepper_minus_bg, stepper.id},
       fill: button_fill,
       stroke: {1, theme.dropdown_border},
-      translate: {controls_x, center_y - 11}
+      translate: {minus_x, center_y - button_height / 2}
     )
-    |> minus_sign(controls_x + 14, center_y, text_color)
-    |> Primitives.text("#{stepper.value}%",
-      id: {:stepper_value, stepper.id},
-      fill: text_color,
-      font: theme.font,
-      font_size: theme.dropdown_font_size,
-      text_align: :center,
-      text_base: :middle,
-      translate: {controls_x + 58, center_y}
+    |> minus_sign(minus_x + button / 2, center_y, text_color, arm, stroke)
+    |> Primitives.rrect({value_width, button_height, 4},
+      id: {:stepper_value_bg, stepper.id},
+      fill: if(edit, do: Map.get(theme, :stepper_field_bg, {30, 32, 40}), else: :clear),
+      stroke: {1, if(edit, do: theme.item_hover_bg, else: theme.dropdown_border)},
+      translate: {value_x, center_y - button_height / 2}
     )
-    |> Primitives.rrect({28, 22, 4},
+    |> stepper_value(stepper, edit, value_x, value_width, center_y, fs, text_color, theme)
+    |> Primitives.rrect({button, button_height, 4},
       id: {:stepper_plus_bg, stepper.id},
       fill: button_fill,
       stroke: {1, theme.dropdown_border},
-      translate: {controls_x + 88, center_y - 11}
+      translate: {plus_x, center_y - button_height / 2}
     )
-    |> plus_sign(controls_x + 102, center_y, text_color)
+    |> plus_sign(plus_x + button / 2, center_y, text_color, arm, stroke)
+  end
+
+  defp stepper_value(graph, stepper, nil, value_x, value_width, center_y, fs, text_color, theme) do
+    Primitives.text(graph, "#{stepper.value}%",
+      id: {:stepper_value, stepper.id},
+      fill: text_color,
+      font: theme.font,
+      font_size: fs,
+      text_align: :center,
+      text_base: :middle,
+      translate: {value_x + value_width / 2, center_y}
+    )
+  end
+
+  defp stepper_value(graph, stepper, edit, value_x, _value_width, center_y, fs, text_color, theme) do
+    text_x = value_x + fs * 0.4
+    text_width = String.length(edit.text) * fs * 0.6
+
+    graph
+    |> then(fn g ->
+      if edit.pristine? and edit.text != "" do
+        Primitives.rect(g, {text_width, fs * 1.1},
+          id: {:stepper_selection, stepper.id},
+          fill: theme.item_hover_bg,
+          translate: {text_x, center_y - fs * 0.55}
+        )
+      else
+        g
+      end
+    end)
+    |> Primitives.text(edit.text,
+      id: {:stepper_value, stepper.id},
+      fill: text_color,
+      font: theme.font,
+      font_size: fs,
+      text_align: :left,
+      text_base: :middle,
+      translate: {text_x, center_y}
+    )
+    |> Primitives.line({{text_x + text_width + 1, center_y - fs / 2}, {text_x + text_width + 1, center_y + fs / 2}},
+      id: {:stepper_caret, stepper.id},
+      stroke: {1, text_color}
+    )
   end
 
   # A tree of tickable things, opening in place — the same arrangement as an
@@ -731,14 +846,14 @@ defmodule ScenicWidgets.Menu.Dropdown do
   # out as an empty box on the View menu's "Set Fold Level" row, which is the
   # same trap that gave the menus "Cmd" instead of "⌘" and the settings panel
   # a lower-case v for its tick. Nothing in a menu is typed if it is a shape.
-  defp minus_sign(graph, x, y, colour) do
-    Primitives.line(graph, {{x - 5, y}, {x + 5, y}}, stroke: {1.6, colour}, cap: :round)
+  defp minus_sign(graph, x, y, colour, arm \\ 5, stroke \\ 1.6) do
+    Primitives.line(graph, {{x - arm, y}, {x + arm, y}}, stroke: {stroke, colour}, cap: :round)
   end
 
-  defp plus_sign(graph, x, y, colour) do
+  defp plus_sign(graph, x, y, colour, arm \\ 5, stroke \\ 1.6) do
     graph
-    |> minus_sign(x, y, colour)
-    |> Primitives.line({{x, y - 5}, {x, y + 5}}, stroke: {1.6, colour}, cap: :round)
+    |> minus_sign(x, y, colour, arm, stroke)
+    |> Primitives.line({{x, y - arm}, {x, y + arm}}, stroke: {stroke, colour}, cap: :round)
   end
 
   # A disclosure triangle, drawn: right when shut, down when open.
@@ -755,35 +870,43 @@ defmodule ScenicWidgets.Menu.Dropdown do
 
   # A tick, drawn for the same reason. `x, y` is its top-left-ish anchor, the
   # same place the box below puts one.
-  defp check_mark(graph, x, y, colour) do
+  defp check_mark(graph, x, y, colour, s) do
     graph
-    |> Primitives.line({{x + 2.5, y}, {x + 4.5, y + 3}}, stroke: {1.6, colour}, cap: :round)
-    |> Primitives.line({{x + 4.5, y + 3}, {x + 8.5, y - 3.5}}, stroke: {1.6, colour}, cap: :round)
+    |> Primitives.line({{x + 2.5 * s, y}, {x + 4.5 * s, y + 3 * s}},
+      stroke: {1.6 * s, colour},
+      cap: :round
+    )
+    |> Primitives.line({{x + 4.5 * s, y + 3 * s}, {x + 8.5 * s, y - 3.5 * s}},
+      stroke: {1.6 * s, colour},
+      cap: :round
+    )
   end
 
   # A tick box, drawn for the same reason.
-  defp tick_box(graph, x, y, checked?, colour, _theme) do
+  defp tick_box(graph, x, y, checked?, colour, theme) do
+    s = ui_scale(theme)
+
     graph
-    |> Primitives.rrect({11, 11, 2},
+    |> Primitives.rrect({11 * s, 11 * s, 2 * s},
       fill: :clear,
-      stroke: {1, colour},
-      translate: {x, y - 5.5}
+      stroke: {1 * s, colour},
+      translate: {x, y - 5.5 * s}
     )
-    |> then(fn g -> if checked?, do: check_mark(g, x, y, colour), else: g end)
+    |> then(fn g -> if checked?, do: check_mark(g, x, y, colour, s), else: g end)
   end
 
   # Boolean menu rows always reserve and draw the same box. The mark says
   # which state is in force; the label no longer jumps sideways when toggled.
-  defp toggle_box(graph, x, y, checked?, colour) do
+  defp toggle_box(graph, x, y, checked?, colour, s) do
     graph =
-      Primitives.rrect(graph, {11, 11, 2},
+      Primitives.rrect(graph, {11 * s, 11 * s, 2 * s},
         fill: :clear,
-        stroke: {1, colour},
-        translate: {x, y - 5.5}
+        stroke: {1 * s, colour},
+        translate: {x, y - 5.5 * s}
       )
 
     if checked? do
-      check_mark(graph, x, y, colour)
+      check_mark(graph, x, y, colour, s)
     else
       graph
     end
@@ -1027,9 +1150,10 @@ defmodule ScenicWidgets.Menu.Dropdown do
   end
 
   defp render_slider(graph, slider, row_width, text_color, hovered?, theme) do
-    track_x = 10
-    track_width = max(1, row_width - 20)
-    track_y = Map.get(theme, :dropdown_slider_height, 52) - 13
+    s = ui_scale(theme)
+    track_x = slider_track_inset(theme)
+    track_width = max(1, row_width - 2 * track_x)
+    track_y = Map.get(theme, :dropdown_slider_height, 52) - 13 * s
     ratio = (slider.value - slider.min) / max(slider.max - slider.min, 1)
     thumb_x = track_x + ratio * track_width
     font_y = theme.dropdown_font_size + 5
@@ -1065,20 +1189,20 @@ defmodule ScenicWidgets.Menu.Dropdown do
       text_align: :right,
       translate: {row_width - 8, font_y}
     )
-    |> Primitives.rrect({track_width, 4, 2},
+    |> Primitives.rrect({track_width, 4 * s, 2 * s},
       id: {:slider_track, slider.id},
       fill: track_color,
       translate: {track_x, track_y}
     )
-    |> Primitives.rrect({max(0, thumb_x - track_x), 4, 2},
+    |> Primitives.rrect({max(0, thumb_x - track_x), 4 * s, 2 * s},
       id: {:slider_fill, slider.id},
       fill: fill_color,
       translate: {track_x, track_y}
     )
-    |> Primitives.circle(6,
+    |> Primitives.circle(6 * s,
       id: {:slider_thumb, slider.id},
       fill: thumb_color,
-      translate: {thumb_x, track_y + 2}
+      translate: {thumb_x, track_y + 2 * s}
     )
   end
 
