@@ -117,22 +117,21 @@ defmodule ScenicWidgets.TextField.UpdateTest do
   end
 
   # The prompt owns the keys as well (M-116): nothing typed reaches the
-  # text under it; only Escape goes on to the field (the host's Cancel).
-  test "a key-shielded field drops characters and keys" do
+  # text under it, Escape included (the host answers Escape itself).
+  test "a key-shielded field drops characters and keys, Escape too" do
     shielded = %{field("stored", editable: true, focused: true) | key_shield: true}
     scene = %Scenic.Scene{assigns: %{state: shielded}}
 
-    for input <- [{:codepoint, {"Z", []}}, {:key, {:key_z, 1, []}}, {:key, {:key_backspace, 1, []}}, {:key, {:key_enter, 1, []}}] do
+    for input <- [{:codepoint, {"Z", []}}, {:key, {:key_z, 1, []}}, {:key, {:key_backspace, 1, []}}, {:key, {:key_enter, 1, []}}, {:key, {:key_esc, 1, []}}] do
       assert {:noreply, ^scene} = ScenicWidgets.TextField.handle_input(input, nil, scene)
     end
   end
 
-  test "the host's key shield comes and goes with its props, and Escape still reaches the reducer" do
+  test "the host's key shield comes and goes with its props" do
     plain = field("x", editable: true, focused: true)
 
     shielded = State.take_update(plain, %{field("x", editable: true, focused: true) | key_shield: true})
     assert shielded.key_shield
-    assert {:event, {:escape_pressed, :title_field}, _} = Reducer.process_input(shielded, {:key, {:key_esc, 1, []}})
 
     refute State.take_update(shielded, field("x", editable: true, focused: true)).key_shield
   end

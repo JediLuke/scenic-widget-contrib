@@ -293,15 +293,15 @@ defmodule ScenicWidgets.TextField do
   # still want Escape or typing). The host sets it with the `click_shield:`
   # option on each render (`handle_update/3` takes it like any other prop).
   # The same prompt owns the keys (Merlinex's card prompts, M-116): while the
-  # host sets `key_shield:`, a character or a key goes nowhere, so nothing is
-  # typed into the text hidden under the prompt. Escape still reaches the
-  # field, which sends `{:escape_pressed, id}` as ever: the host's Cancel.
+  # host sets `key_shield:`, every character and key goes nowhere, Escape
+  # included, so nothing is typed into the text hidden under the prompt. The
+  # host takes the keys it answers (Escape = Cancel) itself: a prompt is up
+  # whether or not this field held the focus when it opened.
   def handle_input({:codepoint, _}, _context, %{assigns: %{state: %State{key_shield: true}}} = scene),
     do: {:noreply, scene}
 
-  def handle_input({:key, {key, _action, _mods}}, _context, %{assigns: %{state: %State{key_shield: true}}} = scene)
-      when key != :key_esc,
-      do: {:noreply, scene}
+  def handle_input({:key, _}, _context, %{assigns: %{state: %State{key_shield: true}}} = scene),
+    do: {:noreply, scene}
 
   def handle_input(
         {:cursor_button, {_button, _action, _mods, {x, y}}} = input,

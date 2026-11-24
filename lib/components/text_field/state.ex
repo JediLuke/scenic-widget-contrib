@@ -74,8 +74,8 @@ defmodule ScenicWidgets.TextField.State do
     # Host says something drawn over the field owns the clicks inside its
     # frame; keys still reach it (the `click_shield:` option)
     :click_shield,
-    # Host says something drawn over the field owns the keys: only Escape
-    # reaches it (the `key_shield:` option)
+    # Host says something drawn over the field owns the keys: none reach
+    # it, Escape included (the `key_shield:` option)
     :key_shield,
     # Right-click menu anchored in the line-number gutter.
     :gutter_menu,
