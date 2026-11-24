@@ -96,6 +96,26 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     end)
   end
 
+  # A prompt drawn over a host's field owns the clicks inside the field's
+  # frame (Merlinex's card prompts, M-61): the field hears them through
+  # request_input, and must not move its caret or take focus from them.
+  test "a shielded field drops a click inside its frame and leaves its caret" do
+    shielded = %{field("stored", editable: true, focused: true) | click_shield: true}
+    scene = %Scenic.Scene{assigns: %{state: shielded}}
+
+    assert {:noreply, ^scene} =
+             ScenicWidgets.TextField.handle_input({:cursor_button, {:btn_left, 1, [], {2, 10}}}, nil, scene)
+  end
+
+  test "the host's click shield comes and goes with its props" do
+    plain = field("x", editable: true, focused: true)
+
+    shielded = State.take_update(plain, %{field("x", editable: true, focused: true) | click_shield: true})
+    assert shielded.click_shield
+
+    refute State.take_update(shielded, field("x", editable: true, focused: true)).click_shield
+  end
+
   defp field(text, opts) do
     State.new(%{
       id: :title_field,

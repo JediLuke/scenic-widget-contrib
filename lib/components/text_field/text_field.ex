@@ -285,7 +285,28 @@ defmodule ScenicWidgets.TextField do
 
   # ===== INPUT HANDLING (Phase 2) =====
 
-  def handle_input(input, _context, scene) do
+  # Something the host draws over this field (a confirm prompt over a card)
+  # owns the clicks inside the field's frame. The field requests
+  # :cursor_button non-positionally, so it hears those clicks too; it drops
+  # them here, so they neither move the caret nor focus the field. A click
+  # outside the frame still blurs it, and keys are untouched (the host may
+  # still want Escape or typing). The host sets it with the `click_shield:`
+  # option on each render (`handle_update/3` takes it like any other prop).
+  def handle_input(
+        {:cursor_button, {_button, _action, _mods, {x, y}}} = input,
+        _context,
+        %{assigns: %{state: %State{click_shield: true, frame: frame}}} = scene
+      ) do
+    if point_in_frame?(frame, x, y) do
+      {:noreply, scene}
+    else
+      handle_unshielded_input(input, scene)
+    end
+  end
+
+  def handle_input(input, _context, scene), do: handle_unshielded_input(input, scene)
+
+  defp handle_unshielded_input(input, scene) do
     state = scene.assigns.state
 
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
