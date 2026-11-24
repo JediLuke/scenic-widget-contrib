@@ -74,6 +74,9 @@ defmodule ScenicWidgets.TextField.State do
     # Host says something drawn over the field owns the clicks inside its
     # frame; keys still reach it (the `click_shield:` option)
     :click_shield,
+    # Host says something drawn over the field owns the keys: only Escape
+    # reaches it (the `key_shield:` option)
+    :key_shield,
     # Right-click menu anchored in the line-number gutter.
     :gutter_menu,
     :gutter_menu_theme,
@@ -305,6 +308,7 @@ defmodule ScenicWidgets.TextField.State do
       border_sides: Map.get(data, :border_sides, [:top, :right, :bottom, :left]),
       overlay_open: Map.get(data, :overlay_open, false),
       click_shield: Map.get(data, :click_shield, false),
+      key_shield: Map.get(data, :key_shield, false),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
       fold_level: Map.get(data, :fold_level, 1),
