@@ -178,7 +178,7 @@ defmodule ScenicWidgets.MenuBar do
 
     scene =
       scene
-      |> assign(state: state, graph: graph)
+      |> assign(data: data, state: state, graph: graph)
       |> push_graph(graph)
 
     # Request keyboard input for Escape key handling
@@ -243,6 +243,33 @@ defmodule ScenicWidgets.MenuBar do
 
   #   {:noreply, scene}
   # end
+
+  # A host that names the bar (`{MenuBar, data, name}`) and re-renders hands
+  # it the props again here instead of restarting it. Without this Scenic ran
+  # init/3 again, and a host without a name got a new process: either way the
+  # whole bar was rebuilt and re-registered on every host redraw (Merlinex: a
+  # card open, every search key). The same props cost nothing and leave an open
+  # menu open; new props (a menu item added) rebuild the bar as init does.
+  @impl Scenic.Scene
+  def handle_update(data, _opts, %{assigns: %{data: data}} = scene) do
+    {:noreply, scene}
+  end
+
+  def handle_update(data, _opts, scene) do
+    if scene.assigns.state.active_menu, do: release_input(scene)
+
+    state = State.new(data)
+    graph = OptimizedRenderizer.initial_render(Graph.build(), state)
+
+    scene =
+      scene
+      |> assign(data: data, state: state, graph: graph)
+      |> push_graph(graph)
+
+    register_semantic_elements(scene, state)
+
+    {:noreply, scene}
+  end
 
   def handle_put(:close_all_menus, scene) do
     # Logger.debug("MenuBar received :close_all_menus via handle_put")
