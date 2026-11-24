@@ -85,6 +85,27 @@ defmodule ScenicWidgets.TextField.ReducerTest do
              Reducer.process_input(state, {:codepoint, {"é", [:alt]}})
   end
 
+  # A host that rewrites the text (put/2 leaves the caret at the end) puts
+  # the caret back where its edit happened, as a store-backed field can.
+  test "direct-mode set_cursor moves the caret and typing lands there" do
+    state = direct_field("see [[le and more")
+
+    assert {:noop, moved} = Reducer.process_action(state, {:set_cursor, {1, 9}})
+    assert moved.cursor == {1, 9}
+
+    assert {:event, {:text_changed, _, "see [[leX and more"}, _} =
+             Reducer.process_input(moved, {:codepoint, {"X", []}})
+  end
+
+  test "direct-mode set_cursor clamps to the text and clears the selection" do
+    state = %{direct_field("abc") | selection: %{start: {1, 1}, end: {1, 3}}}
+
+    assert {:noop, %{cursor: {1, 4}, selection: nil}} =
+             Reducer.process_action(state, {:set_cursor, {1, 99}})
+
+    assert {:noop, %{cursor: {1, 1}}} = Reducer.process_action(state, {:set_cursor, {7, 0}})
+  end
+
   test "direct-mode Ctrl+V asks the widget for the clipboard" do
     state = direct_field("")
 

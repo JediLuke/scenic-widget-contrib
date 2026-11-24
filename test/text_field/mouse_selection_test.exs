@@ -1,0 +1,134 @@
+defmodule ScenicWidgets.TextField.MouseSelectionTest do
+  @moduledoc """
+  Selecting with the mouse in a direct-mode field.
+
+  A store-backed field (Quillex's buffer) has had drag and double-click
+  selection for a long time; a direct-mode field (every field TodoMe draws)
+  had neither: a press put the caret and dropped any selection, a drag moved
+  nothing, and a double-click selected no word, so Ctrl+C copied nothing
+  (TodoMe T-19, old B-118). A press now anchors a selection that a held
+  drag extends, and a second press on the same place within the
+  double-click time selects the word under it.
+  """
+  use ExUnit.Case, async: true
+
+  alias ScenicWidgets.TextField.{Reducer, State}
+
+  @font_path Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+
+  defp field(text, opts \\ []) do
+    state =
+      State.new(%{
+        id: :field,
+        frame: Widgex.Frame.new(%{pin: {0, 0}, size: {400, 200}}),
+        initial_text: text,
+        mode: Keyword.get(opts, :mode, :single_line),
+        input_mode: :direct,
+        focused: Keyword.get(opts, :focused, true),
+        font: %{name: :ibm_plex_mono, size: 16, path: @font_path}
+      })
+
+    %{state | focus_time: nil}
+  end
+
+  defp press(state, pos), do: input(state, {:cursor_button, {:btn_left, 1, [], pos}})
+  defp release(state, pos), do: input(state, {:cursor_button, {:btn_left, 0, [], pos}})
+  defp move(state, pos), do: input(state, {:cursor_pos, pos})
+
+  defp input(state, event) do
+    case Reducer.process_input(state, event) do
+      {:noop, state} -> state
+      {:event, _event, state} -> state
+    end
+  end
+
+  defp copy(state) do
+    case Reducer.process_input(state, {:key, {:key_c, 1, [:ctrl]}}) do
+      {:event, {:clipboard_copy, :field, text}, _} -> text
+      {:noop, _} -> nil
+    end
+  end
+
+  # The point over a source column on the first row.
+  defp at(state, col) do
+    x = Enum.find(0..400, &(State.click_to_cursor(state, {&1, 10}) == {1, col}))
+    assert x, "no x lands on column #{col}"
+    {x, 10}
+  end
+
+  describe "a drag" do
+    test "selects from the press to the pointer, and the next character replaces it" do
+      state = field("Plan the cobalt expedition")
+      state = state |> press(at(state, 10)) |> move(at(state, 16))
+
+      assert state.selection == {{1, 10}, {1, 16}}
+      assert state.cursor == {1, 16}
+      assert copy(state) == "cobalt"
+
+      state = release(state, at(state, 16))
+      assert state.selection == {{1, 10}, {1, 16}}
+
+      assert {:event, {:text_changed, :field, "Plan the X expedition"}, _} =
+               Reducer.process_input(state, {:codepoint, {"X", []}})
+    end
+
+    test "right to left selects the same span" do
+      state = field("Plan the cobalt expedition")
+      state = state |> press(at(state, 16)) |> move(at(state, 10))
+      assert copy(state) == "cobalt"
+    end
+
+    test "starts from the press that focuses the field" do
+      state = field("Plan the cobalt expedition", focused: false)
+      state = state |> press(at(state, 1)) |> move(at(state, 5))
+      assert state.focused
+      assert copy(state) == "Plan"
+    end
+
+    test "ends with the release: moving afterwards selects nothing more" do
+      state = field("Plan the cobalt expedition")
+
+      state =
+        state |> press(at(state, 1)) |> move(at(state, 5)) |> release(at(state, 5))
+
+      assert move(state, at(state, 16)).selection == {{1, 1}, {1, 5}}
+    end
+  end
+
+  describe "a press" do
+    test "without a drag puts the caret and selects nothing" do
+      state = field("Plan the cobalt expedition")
+      state = state |> press(at(state, 10)) |> release(at(state, 10))
+      assert {state.cursor, state.selection} == {{1, 10}, nil}
+    end
+
+    test "drops a selection already there" do
+      state = field("Plan the cobalt expedition")
+      state = state |> press(at(state, 1)) |> move(at(state, 5)) |> release(at(state, 5))
+      state = state |> press(at(state, 20)) |> release(at(state, 20))
+      assert {state.cursor, state.selection} == {{1, 20}, nil}
+    end
+
+    test "with the pointer moving and no button held selects nothing" do
+      state = field("Plan the cobalt expedition")
+      state = move(state, at(state, 12))
+      assert state.selection == nil
+    end
+  end
+
+  describe "a double-click" do
+    test "selects the word under it" do
+      state = field("Plan the cobalt expedition")
+      pos = at(state, 12)
+      state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
+      assert copy(state) == "cobalt"
+    end
+
+    test "in a multi-line field selects the word on its own line" do
+      state = field("first line\nsecond line", mode: :multi_line)
+      pos = at(state, 3)
+      state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
+      assert copy(state) == "first"
+    end
+  end
+end

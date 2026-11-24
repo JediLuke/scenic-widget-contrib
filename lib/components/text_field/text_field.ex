@@ -138,6 +138,17 @@ defmodule ScenicWidgets.TextField do
         id: :command_bar
       )
 
+  ## Presses under something else (`hit_test_press: true`)
+
+  The field requests every press (so a press elsewhere blurs it), which
+  means it also hears presses on whatever is drawn over it: a modal's scrim,
+  a dialog's button. With `hit_test_press: true` in its data it draws a
+  clear hit target over its frame and focuses, moves the caret or starts a
+  drag only on a press the ViewPort's hit test gives that target; any other
+  press is handled as one outside the field. Off by default, because a host
+  that draws a transparent input-carrying shape over its field would stop
+  every press reaching it.
+
   ## Events (direct/store_backed modes only)
 
   - `{:text_changed, id, full_text}` - Text content changed
@@ -236,16 +247,7 @@ defmodule ScenicWidgets.TextField do
     # Render initial graph
     graph = Renderer.initial_render(Graph.build(), state)
 
-    # Start cursor blink timer (only if editable)
-    {:ok, timer} =
-      if state.editable do
-        :timer.send_interval(state.cursor_blink_rate, :blink)
-      else
-        {:ok, nil}
-      end
-
-    # Update state with timer reference
-    state = %{state | cursor_timer: timer}
+    state = %{state | cursor_timer: start_blink_timer(scene, state)}
 
     # An optional second store: token spans for the document being shown.
     # Retained values arrive on subscribe like any other source.
@@ -283,6 +285,24 @@ defmodule ScenicWidgets.TextField do
     {:ok, scene}
   end
 
+  @doc false
+  # The cursor-blink timer for an init (nil when the field is read-only).
+  # TextField has no handle_update/3, so when a host hands it changed params
+  # Scenic re-runs init/3 in this same process, with the live scene: stop
+  # the timer the last init started, or every re-init adds one, they toggle
+  # the caret against each other, and none of them ever stops.
+  def start_blink_timer(scene, %State{} = state) do
+    case scene.assigns do
+      %{state: %State{cursor_timer: old}} when old != nil -> :timer.cancel(old)
+      _ -> :ok
+    end
+
+    if state.editable do
+      {:ok, timer} = :timer.send_interval(state.cursor_blink_rate, :blink)
+      timer
+    end
+  end
+
   # ===== INPUT HANDLING (Phase 2) =====
 
   # Something the host draws over this field (a confirm prompt over a card)
@@ -305,26 +325,26 @@ defmodule ScenicWidgets.TextField do
 
   def handle_input(
         {:cursor_button, {_button, _action, _mods, {x, y}}} = input,
-        _context,
+        context,
         %{assigns: %{state: %State{click_shield: true, frame: frame}}} = scene
       ) do
     if point_in_frame?(frame, x, y) do
       {:noreply, scene}
     else
-      handle_unshielded_input(input, scene)
+      handle_unshielded_input(input, context, scene)
     end
   end
 
-  def handle_input(input, _context, scene), do: handle_unshielded_input(input, scene)
+  def handle_input(input, context, scene), do: handle_unshielded_input(input, context, scene)
 
-  defp handle_unshielded_input(input, scene) do
+  defp handle_unshielded_input(input, context, scene) do
     state = scene.assigns.state
 
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
     # door input comes through, means every clause below can say [:ctrl] and be
     # right on both platforms — rather than every clause having to say "or the
     # other one" and one of them eventually forgetting to.
-    input = normalize_modifiers(input)
+    input = input |> normalize_modifiers() |> hit_press(state, context)
 
     # CRITICAL: Only process keyboard input if focused AND editable
     # This prevents unfocused/read-only TextFields from stealing input
@@ -508,6 +528,20 @@ defmodule ScenicWidgets.TextField do
     do: {:key, {key, action, ScenicWidgets.PrimaryModifier.normalize(mods)}}
 
   defp normalize_modifiers(input), do: input
+
+  # The field requests every press, so it hears presses meant for whatever is
+  # drawn over it. With `hit_test_press: true` a press whose context is not the
+  # field's own hit target is someone else's: it is handled as a press far
+  # outside the field, which blurs a focused field (as any outside press does)
+  # and never focuses, moves the caret or starts a drag.
+  # `:text_field_hit` is `Renderer.hit_target_id/0` (a guard can't call it).
+  @elsewhere {-1.0e9, -1.0e9}
+  @doc false
+  def hit_press({:cursor_button, {:btn_left, 1, mods, _xy}}, %State{hit_test_press: true}, id)
+      when id != :text_field_hit,
+      do: {:cursor_button, {:btn_left, 1, mods, @elsewhere}}
+
+  def hit_press(input, _state, _context), do: input
 
   defp do_handle_input(input, scene) do
     state = scene.assigns.state
@@ -893,7 +927,14 @@ defmodule ScenicWidgets.TextField do
         end
       )
 
-    new_state = relayout(new_state)
+    # Recompute every frame-derived value, in dependency order (relayout/1's
+    # steps), and between them re-fit the sideways scroll to the caret when
+    # the width changed (TodoMe T-169).
+    new_state =
+      new_state
+      |> remeasure()
+      |> then(&State.refit_caret_after_resize(old_state, &1))
+      |> rewindow()
 
     graph = Renderer.initial_render(Scenic.Graph.build(), new_state)
 
@@ -966,11 +1007,17 @@ defmodule ScenicWidgets.TextField do
   # is subtle and severe: leaving the scroll's viewport dimensions stale
   # after a frame change made the content area compute an empty visible
   # region, so the gutter drew and the text did not.
-  defp relayout(state) do
+  defp relayout(state), do: state |> remeasure() |> rewindow()
+
+  defp remeasure(state) do
     state
     |> State.recalculate_line_number_width()
     |> State.recalculate_scroll_viewport()
     |> Reducer.update_scroll_content_size()
+  end
+
+  defp rewindow(state) do
+    state
     |> Map.put(:render_window, nil)
     |> State.advance_render_window()
     |> Renderer.prepare_display_cache()
