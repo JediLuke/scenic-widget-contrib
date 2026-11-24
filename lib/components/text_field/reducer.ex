@@ -1984,6 +1984,21 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   @doc """
+  Replace the whole text, as a host's `put_child(id, text)` does: the caret
+  goes after the last character and the scroll's content size is measured
+  again. Without the measure, a field given more lines than it was built with
+  drew no scrollbar and its wheel stopped at the old text's foot until the
+  next key (TodoMe T-177 part 4c: a draft put back after a theme switch).
+  """
+  def replace_text(%State{} = state, text) when is_bitstring(text) do
+    lines = String.split(text, "\n")
+    last_col = String.length(List.last(lines) || "") + 1
+
+    %{state | lines: lines, cursor: {length(lines), last_col}}
+    |> update_scroll_content_size()
+  end
+
+  @doc """
   Update scroll content size based on current wrapped line count and max line width.
   Should be called after text changes that affect line count or line length.
   """
