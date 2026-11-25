@@ -825,18 +825,7 @@ defmodule ScenicWidgets.TextField do
   defp selection_over(text), do: {{1, 1}, {1, String.length(text) + 1}}
 
   def handle_put(text, scene) when is_bitstring(text) do
-    # Text replacement - also move cursor to end of text
-    lines = String.split(text, "\n")
-    last_line = length(lines)
-    last_col = String.length(List.last(lines) || "") + 1
-
-    state = %{
-      scene.assigns.state
-      | lines: lines,
-        # Move cursor to end
-        cursor: {last_line, last_col}
-    }
-
+    state = Reducer.replace_text(scene.assigns.state, text)
     send_parent_event(scene, {:text_changed, scene.assigns.state.id, text})
     update_scene(scene, scene.assigns.state, state)
   end
