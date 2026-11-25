@@ -44,6 +44,24 @@ defmodule ScenicWidgets.TextField.ReplaceTextTest do
     assert offset_y(wheel_down(stale, 5)) == 0
   end
 
+  # F-085 (M-132): a put that clears the field kept the old text's selection,
+  # so the next Ctrl+C in the empty box copied "" over the clipboard.
+  test "a put drops the old text's selection" do
+    {:noop, selected} = Reducer.process_input(built_with("garden shed"), {:key, {:key_a, 1, [:ctrl]}})
+    assert selected.selection != nil
+
+    cleared = Reducer.replace_text(selected, "")
+
+    assert cleared.selection == nil
+    assert {:noop, _} = Reducer.process_input(cleared, {:key, {:key_c, 1, [:ctrl]}})
+  end
+
+  test "a put that changes the line count drops folds, as an edit does" do
+    folded = %{built_with("a\n  b\n  c") | folds: MapSet.new([1])}
+
+    assert Reducer.replace_text(folded, "one line").folds == MapSet.new()
+  end
+
   defp built_with(text) do
     State.new(%{
       id: :description,

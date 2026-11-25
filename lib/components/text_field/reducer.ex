@@ -1992,9 +1992,18 @@ defmodule ScenicWidgets.TextField.Reducer do
   """
   def replace_text(%State{} = state, text) when is_bitstring(text) do
     lines = String.split(text, "\n")
-    last_col = String.length(List.last(lines) || "") + 1
+    last_col = String.length(List.last(lines)) + 1
 
-    %{state | lines: lines, cursor: {length(lines), last_col}}
+    # The old text's selection means nothing over the new one: kept, it let a
+    # Ctrl+C in a cleared field copy "" over the clipboard (M-132). Folds
+    # follow the rule an edit uses.
+    %{
+      state
+      | lines: lines,
+        cursor: {length(lines), last_col},
+        selection: nil,
+        folds: reconcile_folds(state, lines)
+    }
     |> update_scroll_content_size()
   end
 
