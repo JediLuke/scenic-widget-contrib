@@ -405,21 +405,8 @@ defmodule ScenicWidgets.SideNav.Item do
   Flatten a tree into a list of items (depth-first).
   """
   def flatten(tree) when is_list(tree) do
-    do_flatten(tree, [])
-  end
-
-  defp do_flatten([], acc), do: Enum.reverse(acc)
-
-  defp do_flatten([item | rest], acc) do
-    new_acc = [item | acc]
-
-    acc_with_children = if has_children?(item) do
-      # Add children (reversed since we're building backwards)
-      do_flatten(item.children, new_acc)
-    else
-      new_acc
-    end
-
-    do_flatten(rest, acc_with_children)
+    Enum.flat_map(tree, fn item ->
+      if has_children?(item), do: [item | flatten(item.children)], else: [item]
+    end)
   end
 end
