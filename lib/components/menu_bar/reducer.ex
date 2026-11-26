@@ -185,9 +185,11 @@ defmodule ScenicWidgets.MenuBar.Reducer do
           menu_id ->
             # Logger.debug("Clicked on menu: #{inspect(menu_id)}")
             if state.active_menu == menu_id do
-              # Clicking active menu closes it
+              # Clicking active menu closes it, and its header is drawn as
+              # closed: with no menu open no cursor move reaches the bar
+              # once the pointer leaves, so a hover left here stays (F-110).
               # Logger.debug("Closing active menu: #{inspect(menu_id)}")
-              new_state = %{state | active_menu: nil, hovered_dropdown: nil}
+              new_state = %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil}
               {:noop, new_state}
             else
               # Open this menu
