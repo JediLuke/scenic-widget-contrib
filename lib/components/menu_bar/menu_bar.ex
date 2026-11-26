@@ -372,9 +372,13 @@ defmodule ScenicWidgets.MenuBar do
 
   # Handle capture/release based on menu open/close transitions
   defp handle_input_capture_transition(scene, nil, new_menu) when not is_nil(new_menu) do
-    # Menu opened - capture input so clicks go to us, not underlying components
+    # Menu opened - capture input so clicks go to us, not underlying
+    # components, and keys too: while a menu is open it alone has the keyboard,
+    # so its Escape closes the menu and nothing else (a host's field being
+    # edited under it would otherwise also take that Escape and cancel its edit:
+    # Merlinex M-142, F-095), and a letter typed reaches no field hidden by it.
     Logger.debug("🎯 MenuBar: Capturing input for dropdown #{inspect(new_menu)}")
-    :ok = capture_input(scene, [:cursor_button, :cursor_pos])
+    :ok = capture_input(scene, [:cursor_button, :cursor_pos, :key, :codepoint])
     scene
   end
 
