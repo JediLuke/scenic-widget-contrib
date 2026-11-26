@@ -256,7 +256,10 @@ defmodule ScenicWidgets.MenuBar do
   end
 
   def handle_update(data, _opts, scene) do
-    if scene.assigns.state.active_menu, do: release_input(scene)
+    if scene.assigns.state.active_menu do
+      release_input(scene)
+      notify_open_close(scene, scene.assigns.state.active_menu, nil)
+    end
 
     state = State.new(data)
     graph = OptimizedRenderizer.initial_render(Graph.build(), state)
@@ -283,6 +286,8 @@ defmodule ScenicWidgets.MenuBar do
       new_state = %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
       graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
 
+      notify_open_close(scene, state.active_menu, nil)
+
       scene
       |> assign(state: new_state, graph: graph)
       |> push_graph(graph)
@@ -297,6 +302,7 @@ defmodule ScenicWidgets.MenuBar do
     # Logger.debug("MenuBar received {:set_active_menu, #{inspect(menu_id)}} via handle_put")
     state = scene.assigns.state
     new_state = Api.set_active_menu(state, menu_id)
+    notify_open_close(scene, state.active_menu, new_state.active_menu)
 
     graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
 
@@ -322,6 +328,7 @@ defmodule ScenicWidgets.MenuBar do
       if state.active_menu != nil and new_state.active_menu == nil do
         Logger.debug("🎯 MenuBar: cursor_pos caused menu close at coords #{inspect(coords)}")
         release_input(scene)
+        notify_open_close(scene, state.active_menu, nil)
       end
 
       graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
@@ -349,6 +356,9 @@ defmodule ScenicWidgets.MenuBar do
 
         # Send event to parent
         send_parent_event(scene, {:menu_item_clicked, item_id})
+        # After the item, so a dialog the item opens is already up when the
+        # host hears the menu closed (the keyboard stays with the dialog).
+        notify_open_close(scene, old_active_menu, new_state.active_menu)
 
         # Update the graph
         graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
@@ -361,6 +371,7 @@ defmodule ScenicWidgets.MenuBar do
         Logger.debug("🎯 MenuBar: noop, old_active=#{inspect(old_active_menu)}, new_active=#{inspect(new_state.active_menu)}")
         # Handle input capture transitions
         scene = handle_input_capture_transition(scene, old_active_menu, new_state.active_menu)
+        notify_open_close(scene, old_active_menu, new_state.active_menu)
 
         graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
         scene = scene
@@ -402,6 +413,7 @@ defmodule ScenicWidgets.MenuBar do
       # Menu closed via Escape - release input capture
       if state.active_menu != nil and new_state.active_menu == nil do
         release_input(scene)
+        notify_open_close(scene, state.active_menu, nil)
       end
 
       graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
@@ -417,6 +429,30 @@ defmodule ScenicWidgets.MenuBar do
   def handle_input(_input, _context, scene) do
     {:noreply, scene}
   end
+
+  # A host that sets `notify_open_close: true` in the bar's data hears
+  # `{:menu_opened, menu_id}` when a menu opens from none and
+  # `{:menu_closed, menu_id}` when the last one closes, by any route (Escape,
+  # an item, the pointer leaving, a second press on the header,
+  # `:close_all_menus`). The header press that opens a menu blurs the host's
+  # focused field and the open menu then holds the keyboard, so the host can
+  # give the field its keys back on the close (Merlinex M-142, F-095). Opt-in:
+  # a host without a catch-all `handle_event/3` would crash on an event it
+  # never asked for. Moving from one open menu to another sends nothing.
+  defp notify_open_close(scene, old_menu, new_menu) do
+    with true <- Map.get(scene.assigns.data, :notify_open_close, false),
+         {_, _} = event <- open_close_event(old_menu, new_menu) do
+      send_parent_event(scene, event)
+    end
+
+    :ok
+  end
+
+  @doc false
+  def open_close_event(nil, nil), do: nil
+  def open_close_event(nil, opened), do: {:menu_opened, opened}
+  def open_close_event(closed, nil), do: {:menu_closed, closed}
+  def open_close_event(_from_menu, _to_menu), do: nil
 
   # Helper to register semantic elements for MCP
   defp register_semantic_elements(scene, %State{} = state) do
