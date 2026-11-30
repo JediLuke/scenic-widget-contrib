@@ -168,6 +168,19 @@ defmodule ScenicWidgets.MenuBar.Reducer do
   end
   
   @doc """
+  The pointer left a menu header (Scenic's `:cursor_leave` from its hit area).
+  With no menu open the bar hears no cursor move once the pointer is off it,
+  so this is the one way the header learns to stop being lit. A leave from a
+  header that no longer holds the hover (the pointer went straight to the next
+  header, whose `:cursor_pos` came first) changes nothing, and while a menu is
+  open the bar captures the pointer and `handle_cursor_pos/2` decides.
+  """
+  def handle_cursor_leave(%State{active_menu: nil, hovered_item: menu_id} = state, menu_id),
+    do: %{state | hovered_item: nil}
+
+  def handle_cursor_leave(%State{} = state, _menu_id), do: state
+
+  @doc """
   Handle click events.
   """
   def handle_click(%State{} = state, coords) do

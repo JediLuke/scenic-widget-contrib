@@ -426,6 +426,20 @@ defmodule ScenicWidgets.MenuBar do
     end
   end
 
+  # The pointer left a header for something that is not the bar (the host's
+  # content, outside the window): clear its highlight (Merlinex M-227, F-167).
+  def handle_input({:cursor_leave, _coords}, {:menu_header_hit, menu_id}, scene) do
+    state = scene.assigns.state
+    new_state = Reducer.handle_cursor_leave(state, menu_id)
+
+    if new_state != state do
+      graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
+      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+    else
+      {:noreply, scene}
+    end
+  end
+
   def handle_input(_input, _context, scene) do
     {:noreply, scene}
   end
