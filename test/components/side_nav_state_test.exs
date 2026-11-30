@@ -258,6 +258,27 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert kept.selected_ids == MapSet.new(["file-2", "file-3"])
   end
 
+  test "a host's re-render moving the active row leaves the keyboard focus where it was" do
+    tree =
+      for index <- 1..5 do
+        %Item{id: "file-#{index}", title: "file-#{index}", type: :page}
+      end
+
+    frame = Frame.new(pin: {0, 0}, size: {200, 200})
+    # The user pressed Enter on file-3 (selected, active, focused); the host
+    # then re-renders with its own current row, file-1.
+    {:navigate, "file-3", entered} =
+      five_rows("file-1") |> State.set_focused("file-3") |> Reducer.handle_key_enter()
+
+    rerendered = Api.take_update(entered, %{frame: frame, tree: tree, active_id: "file-1"})
+    assert rerendered.active_id == "file-1"
+    assert rerendered.selected_ids == MapSet.new(["file-1"])
+    assert rerendered.focused_id == "file-3"
+
+    # Down then carries on from file-3.
+    assert Reducer.handle_key_down(rerendered).focused_id == "file-4"
+  end
+
   test "Enter on a focused row makes it the selection as well as the active row" do
     clicked = five_rows("file-1") |> State.select("file-1")
     focused = State.set_focused(clicked, "file-3")

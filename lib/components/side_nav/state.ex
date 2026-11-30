@@ -476,16 +476,18 @@ defmodule ScenicWidgets.SideNav.State do
 
   @doc """
   A host moving the active row takes a one-row selection with it, so the
-  row clicked before keeps no selection fill beside the new active row; the
-  keyboard focus comes too when it was on that row. A selection of several
-  rows is the user's operation set and stays.
+  row clicked before keeps no selection fill beside the new active row. With
+  `move_focus?` the keyboard focus comes too when it was on that row (the
+  host's explicit put); without it the focus stays (a re-render's props). A
+  selection of several rows is the user's operation set and stays.
   """
-  def selection_follows_active(%__MODULE__{active_id: nil} = state), do: state
+  def selection_follows_active(%__MODULE__{active_id: nil} = state, _move_focus?), do: state
 
-  def selection_follows_active(%__MODULE__{active_id: item_id} = state) do
+  def selection_follows_active(%__MODULE__{active_id: item_id} = state, move_focus?) do
     case MapSet.to_list(state.selected_ids) do
       [was] ->
-        focused_id = if state.focused_id == was, do: item_id, else: state.focused_id
+        focused_id =
+          if move_focus? and state.focused_id == was, do: item_id, else: state.focused_id
 
         %{
           state

@@ -37,7 +37,21 @@ defmodule ScenicWidgets.SideNav.Api do
     |> resize(frame)
     |> Map.put(:theme, Map.merge(state.theme, Map.get(data, :theme, %{})))
     |> update_tree(tree)
-    |> set_active(Map.get(data, :active_id))
+    |> take_active(Map.get(data, :active_id))
+  end
+
+  # The host's props name the active row on every re-render, often a row the
+  # user did not act on (the host's own current item after the user opened
+  # something else). A one-row selection follows it, but the keyboard focus
+  # stays where the user left it, so Down/Enter carry on from that row.
+  defp take_active(%State{active_id: item_id} = state, item_id) do
+    State.set_active(state, item_id)
+  end
+
+  defp take_active(%State{} = state, item_id) do
+    state
+    |> State.set_active(item_id)
+    |> State.selection_follows_active(false)
   end
 
   @doc """
@@ -63,7 +77,10 @@ defmodule ScenicWidgets.SideNav.Api do
   @doc """
   Set the active (selected) item.
   Automatically expands ancestors to make it visible. When the active row
-  moves, a one-row selection moves with it (`State.selection_follows_active/1`).
+  moves, a one-row selection moves with it, and the keyboard focus too when
+  it was on that row (`State.selection_follows_active/2`): this is the host
+  saying "this row is current now" (a `{:set_active, id}` put), as a click on
+  it would.
   """
   def set_active(%State{active_id: item_id} = state, item_id) do
     State.set_active(state, item_id)
@@ -72,7 +89,7 @@ defmodule ScenicWidgets.SideNav.Api do
   def set_active(%State{} = state, item_id) do
     state
     |> State.set_active(item_id)
-    |> State.selection_follows_active()
+    |> State.selection_follows_active(true)
   end
 
   @doc """
