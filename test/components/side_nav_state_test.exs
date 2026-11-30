@@ -307,4 +307,21 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert {:navigate, "top", %State{active_id: "top"}} =
              Reducer.handle_key_enter(State.set_focused(bare, "top"))
   end
+
+  # Merlinex M-222 / M-240: the pointer leaving a row is how the nav learns it
+  # went off it (onto the host's river, a dialog, out of the window).
+  test "the pointer leaving the hovered row clears the hover" do
+    hovered = %{five_rows("file-1") | hovered_id: "file-2"}
+
+    assert State.leave_row(hovered, "file-2").hovered_id == nil
+  end
+
+  test "a leave from a row the pointer already moved off keeps the hover on the row it moved onto" do
+    # Scenic sends the leave after the :cursor_pos that put the hover on file-3.
+    hovered = %{five_rows("file-1") | hovered_id: "file-3"}
+
+    assert State.leave_row(hovered, "file-2") == hovered
+    unhovered = %{hovered | hovered_id: nil}
+    assert State.leave_row(unhovered, "file-2") == unhovered
+  end
 end

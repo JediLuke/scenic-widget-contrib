@@ -494,9 +494,9 @@ defmodule ScenicWidgets.SideNav do
   # of the window), so no row stays lit there.
   def handle_input({:cursor_leave, _coords}, {:row_click, item_id}, scene) do
     state = scene.assigns.state
+    new_state = State.leave_row(state, item_id)
 
-    if state.hovered_id == item_id do
-      new_state = %{state | hovered_id: nil}
+    if new_state != state do
       graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
       {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
     else

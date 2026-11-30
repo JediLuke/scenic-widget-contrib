@@ -502,6 +502,15 @@ defmodule ScenicWidgets.SideNav.State do
   end
 
   @doc """
+  The pointer left `item_id`'s row. Only a leave from the row that still holds
+  the hover clears it: Scenic sends the leave after the `:cursor_pos` for
+  whatever the pointer moved onto, so when it moved onto another row of ours
+  that row already holds the hover and keeps it.
+  """
+  def leave_row(%__MODULE__{hovered_id: item_id} = state, item_id), do: %{state | hovered_id: nil}
+  def leave_row(%__MODULE__{} = state, _item_id), do: state
+
+  @doc """
   Set the focused item (for keyboard navigation).
   """
   def set_focused(%__MODULE__{} = state, item_id) do
