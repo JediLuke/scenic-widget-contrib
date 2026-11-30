@@ -176,8 +176,17 @@ defmodule ScenicWidgets.SideNav.Reducer do
 
     if current do
       # Enter on a row is a plain click on it: the row becomes the
-      # selection as well as the active row.
-      new_state = state |> State.select(current) |> State.set_active(current)
+      # selection as well as the active row. A group's click selects it and
+      # leaves the active row to the host, so Enter on a group does too, or
+      # a later click on another row leaves two rows looking current
+      # (Merlinex M-223, F-164). The host's own toggle or put follows the
+      # :navigate event.
+      new_state =
+        case Item.find_by_id(state.tree, current) do
+          %Item{type: :group} -> State.select(state, current)
+          _ -> state |> State.select(current) |> State.set_active(current)
+        end
+
       {:navigate, current, new_state}
     else
       {:noop, state}

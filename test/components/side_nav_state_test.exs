@@ -287,4 +287,24 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert entered.active_id == "file-3"
     assert entered.selected_ids == MapSet.new(["file-3"])
   end
+
+  test "Enter on a group row selects it and leaves the active row where the host put it, as its click does" do
+    rows = for n <- 1..3, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
+    tree = [%Item{id: "dir", title: "dir", type: :group, children: rows}, %Item{id: "top", title: "top", type: :page}]
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {200, 400}), tree: tree, active_id: "top"})
+
+    focused = state |> State.select("top") |> State.set_focused("dir")
+    assert {:navigate, "dir", entered} = Reducer.handle_key_enter(focused)
+    assert entered.active_id == "top"
+    assert entered.selected_ids == MapSet.new(["dir"])
+    assert entered.focused_id == "dir"
+
+    # With no active row, none appears.
+    bare = State.new(%{frame: Frame.new(pin: {0, 0}, size: {200, 400}), tree: tree}) |> State.set_focused("dir")
+    assert {:navigate, "dir", %State{active_id: nil}} = Reducer.handle_key_enter(bare)
+
+    # A leaf row still becomes the active row.
+    assert {:navigate, "top", %State{active_id: "top"}} =
+             Reducer.handle_key_enter(State.set_focused(bare, "top"))
+  end
 end
