@@ -10,6 +10,9 @@ defmodule ScenicWidgets.SideNav.Item do
   - children: List of child items
   - depth: Nesting level (calculated)
   - expanded: Expansion state (managed by State)
+  - suffix: Optional tail of the title (a count such as " (3)") that a row
+    cut to fit (`overflow_x: :truncate`) keeps whole: only the part before
+    it is cut. The title still holds it.
   """
 
   defstruct [
@@ -18,6 +21,7 @@ defmodule ScenicWidgets.SideNav.Item do
     :type,
     :url,
     :action,      # Optional callback function on click
+    :suffix,      # Optional tail of the title kept whole when the row is cut
     children: [],
     depth: 0,
     expanded: false
@@ -30,6 +34,7 @@ defmodule ScenicWidgets.SideNav.Item do
     type: item_type(),
     url: String.t() | nil,
     action: (-> any()) | nil,
+    suffix: String.t() | nil,
     children: [t()],
     depth: non_neg_integer(),
     expanded: boolean()

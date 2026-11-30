@@ -17,6 +17,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   alias Scenic.Graph
   alias Scenic.Primitives
   alias ScenicWidgets.SideNav.{State, Item}
+  alias ScenicWidgets.MenuBar.TextHelper
 
   # Border drawn around the whole pane when a drag targets the tree's root.
   @root_drop_stroke 3
@@ -604,18 +605,30 @@ defmodule ScenicWidgets.SideNav.Renderizer do
 
   # The title as drawn. With `overflow_x: :truncate` a title wider than the
   # room right of the chevron is cut with the menu bar's ellipsis and measure, since
-  # the list has no sideways range to show the rest in.
-  defp row_title(%{overflow_x: :truncate, theme: theme}, item, room) do
-    case ScenicWidgets.MenuBar.TextHelper.truncate_text(
-           Item.get_title(item),
-           room - theme.padding_right,
-           font: theme.font,
-           font_size: theme.font_size
-         ) do
+  # the list has no sideways range to show the rest in. An item's `suffix`
+  # (a count) stays whole: only the part of the title before it is cut.
+  defp row_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: nil} = item, room) do
+    cut_to(Item.get_title(item), room - theme.padding_right, theme)
+  end
+
+  defp row_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: suffix} = item, room) do
+    title = Item.get_title(item)
+    true = String.ends_with?(title, suffix)
+    name = String.replace_suffix(title, suffix, "")
+    {:ok, suffix_width} = TextHelper.measure_text(suffix, font: theme.font, font_size: theme.font_size)
+
+    case TextHelper.truncate_text(title, room - theme.padding_right, font: theme.font, font_size: theme.font_size) do
       {:ok, title} -> title
-      {:truncated, title} -> title
+      {:truncated, _} -> cut_to(name, room - theme.padding_right - suffix_width, theme) <> suffix
     end
   end
 
   defp row_title(_state, item, _room), do: Item.get_title(item)
+
+  defp cut_to(text, width, theme) do
+    case TextHelper.truncate_text(text, width, font: theme.font, font_size: theme.font_size) do
+      {:ok, text} -> text
+      {:truncated, text} -> text
+    end
+  end
 end

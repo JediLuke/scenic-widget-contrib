@@ -62,6 +62,29 @@ defmodule ScenicWidgets.SideNav.OverflowTest do
     assert drawn_title(state, "t1") == "tidbit 1"
   end
 
+  test "a cut row keeps its suffix whole: only the name before it is cut (Merlinex M-230)" do
+    long = String.duplicate("W", 20) <> " (1)"
+    short = "Bake (0)"
+
+    tree = [
+      %Item{id: "all", title: "All", type: :folder, children: [
+        %Item{id: "long", title: long, type: :page, suffix: " (1)"},
+        %Item{id: "short", title: short, type: :page, suffix: " (0)"},
+        %Item{id: "plain", title: long, type: :page}
+      ]}
+    ]
+
+    state =
+      %{frame: Frame.new(pin: {0, 0}, size: {220, 600}), tree: tree, expanded: MapSet.new(["all"]), overflow_x: :truncate}
+      |> State.new()
+
+    assert String.ends_with?(drawn_title(state, "long"), "... (1)")
+    assert String.starts_with?(drawn_title(state, "long"), "WWW")
+    assert drawn_title(state, "short") == short
+    # Without a suffix the whole title is cut, count and all, as before.
+    refute String.ends_with?(drawn_title(state, "plain"), "(1)")
+  end
+
   test "overflow_x survives an expand that re-measures the content" do
     tree = [%Item{id: "all", title: "All", type: :folder, children: [%Item{id: "x", title: @long, type: :page}]}]
 
