@@ -241,10 +241,15 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert moved.active_id == "file-4"
     assert moved.selected_ids == MapSet.new(["file-4"])
     assert moved.selection_anchor == "file-4"
+    assert moved.focused_id == "file-4"
 
     # The same active id again (a host's re-render) leaves the selection alone.
     folder = State.select(moved, "file-2")
     assert Api.set_active(folder, "file-4").selected_ids == MapSet.new(["file-2"])
+
+    # Focus elsewhere (a keyboard move) stays where it is.
+    elsewhere = State.set_focused(clicked, "file-5")
+    assert Api.set_active(elsewhere, "file-4").focused_id == "file-5"
 
     # Several rows are the user's operation set: they stay.
     several = State.select(folder, "file-3", [:ctrl])
