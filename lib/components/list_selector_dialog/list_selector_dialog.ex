@@ -37,8 +37,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
 
   - `{:list_selector_toggled, id, item}` - the item as it now is (its
     `:checked_key` flipped). The host does the work and may push the items
-    back, re-read, with `Scenic.Scene.put_child/3` (`handle_update/3` keeps
-    the selection and scroll).
+    back, re-read, with `Scenic.Scene.put_child(host, id, %{items: items})`
+    (`handle_put/2` keeps the selection and scroll).
   - `{:list_selector_done, id}` - the Confirm button.
 
   ## Options
@@ -101,10 +101,17 @@ defmodule ScenicWidgets.ListSelectorDialog do
     {:ok, scene}
   end
 
+  # New items from the host: `Scenic.Scene.put_child(host, id, %{items: …})`
+  # (handle_put), or the host's graph pushed again with new data
+  # (handle_update). Either keeps the selection and the scroll.
+  @impl Scenic.Scene
+  def handle_put(%{items: items}, scene) do
+    {:noreply, update_and_render(scene, State.put_items(scene.assigns.state, items))}
+  end
+
   @impl Scenic.Scene
   def handle_update(%{items: items}, _opts, scene) do
-    state = State.put_items(scene.assigns.state, items)
-    {:noreply, update_and_render(scene, state)}
+    {:noreply, update_and_render(scene, State.put_items(scene.assigns.state, items))}
   end
 
   # ─────────────────────────────────────────────────────────────
