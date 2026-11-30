@@ -58,7 +58,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :scroll_offset,
     :last_click_index,
     :last_click_time,
-    :double_click_ms
+    :double_click_ms,
+    :checkable,
+    :checked_key
   ]
 
   @doc """
@@ -79,6 +81,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   - `:theme` - Map of theme colors (merged with defaults)
   - `:dimensions` - Map of dimension overrides (merged with defaults)
   - `:double_click_ms` - Double-click detection threshold in ms (default: 400)
+  - `:checkable` - Draw a tick box per row; a click or Enter ticks or unticks
+    the row instead of confirming it (default: false)
+  - `:checked_key` - Key holding an item's ticked flag (default: `:checked`)
   """
   def new(opts) do
     frame = opts[:frame] || raise ArgumentError, "frame is required"
@@ -109,8 +114,40 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       scroll_offset: 0,
       last_click_index: nil,
       last_click_time: 0,
-      double_click_ms: opts[:double_click_ms] || 400
+      double_click_ms: opts[:double_click_ms] || 400,
+      checkable: opts[:checkable] == true,
+      checked_key: opts[:checked_key] || :checked
     }
+  end
+
+  @doc """
+  Whether a checkable item is ticked.
+  """
+  def checked?(%__MODULE__{checked_key: key}, item) when is_map(item) do
+    Map.fetch!(item, key) == true
+  end
+
+  @doc """
+  Ticks or unticks the item at `index` and selects it.
+  Returns `{item_as_it_now_is, state}`.
+  """
+  def toggle(%__MODULE__{items: items, checked_key: key} = state, index) when is_integer(index) do
+    item = Enum.at(items, index)
+    toggled = Map.put(item, key, not checked?(state, item))
+    state = %{state | items: List.replace_at(items, index, toggled)}
+    {toggled, set_selected(state, index)}
+  end
+
+  @doc """
+  Takes a new list of items from the host (e.g. ticks re-read from storage),
+  keeping the selection (clamped to the new list) and the scroll offset.
+  """
+  def put_items(%__MODULE__{selected_index: nil} = state, items) when is_list(items) do
+    %{state | items: items}
+  end
+
+  def put_items(%__MODULE__{selected_index: idx} = state, items) when is_list(items) do
+    set_selected(%{state | items: items}, idx)
   end
 
   @doc """

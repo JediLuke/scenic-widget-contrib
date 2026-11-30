@@ -10,6 +10,9 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
 
   alias ScenicWidgets.ListSelectorDialog.State
 
+  @tick_box_size 14
+  @tick_box_width 24
+
   @doc """
   Renders the complete dialog graph.
   """
@@ -86,22 +89,49 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
         name = State.item_name(state, item)
         description = State.item_description(state, item)
 
+        text_x = if state.checkable, do: dims.list_padding + 10 + @tick_box_width, else: dims.list_padding + 10
+
         g
         |> rrect({item_w, dims.item_height - 5, 4},
             fill: bg_color,
             translate: {dims.list_padding, item_y})
+        |> render_tick_box(state, item, item_y)
         |> text(name,
-            translate: {dims.list_padding + 10, item_y + 22},
+            translate: {text_x, item_y + 22},
             fill: theme.item_text,
             font_size: 14)
         |> text(description,
-            translate: {dims.list_padding + 10, item_y + 40},
+            translate: {text_x, item_y + 40},
             fill: theme.item_description,
             font_size: 11)
       else
         g
       end
     end)
+  end
+
+  # A checkable row's tick box, left of its name; a tick inside when checked
+  defp render_tick_box(graph, %State{checkable: false}, _item, _item_y), do: graph
+
+  defp render_tick_box(graph, %State{dimensions: dims, theme: theme} = state, item, item_y) do
+    box_x = dims.list_padding + 10
+    box_y = item_y + (dims.item_height - 5 - @tick_box_size) / 2
+
+    graph =
+      rrect(graph, {@tick_box_size, @tick_box_size, 3},
+        id: :list_selector_tick_box,
+        stroke: {1, theme.item_text},
+        translate: {box_x, box_y})
+
+    if State.checked?(state, item) do
+      path(graph,
+        [:begin, {:move_to, 3, 7}, {:line_to, 6, 11}, {:line_to, 11, 3}],
+        id: :list_selector_tick,
+        stroke: {2, theme.item_text},
+        translate: {box_x, box_y})
+    else
+      graph
+    end
   end
 
   # Renders the scrollbar if content overflows
@@ -137,7 +167,7 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   defp render_buttons(graph, %State{} = state) do
     %{dimensions: dims, theme: theme} = state
 
-    confirm_color = if state.selected_index do
+    confirm_color = if state.checkable or state.selected_index do
       theme.button_confirm
     else
       theme.button_confirm_disabled

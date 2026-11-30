@@ -32,6 +32,15 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `{:list_selector_confirmed, id, selected_item}` - When user confirms selection
   - `{:list_selector_cancelled, id}` - When user cancels (Escape, Cancel button, or click outside)
 
+  With `checkable: true` a click on a row, or Enter, ticks or unticks it and
+  the dialog stays open:
+
+  - `{:list_selector_toggled, id, item}` - the item as it now is (its
+    `:checked_key` flipped). The host does the work and may push the items
+    back, re-read, with `Scenic.Scene.put_child/3` (`handle_update/3` keeps
+    the selection and scroll).
+  - `{:list_selector_done, id}` - the Confirm button.
+
   ## Options
 
   - `:id` - Component identifier (default: `:list_selector_dialog`)
@@ -46,6 +55,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:theme` - Map of theme color overrides
   - `:dimensions` - Map of dimension overrides
   - `:double_click_ms` - Double-click threshold in ms (default: 400)
+  - `:checkable` - Tick boxes; click/Enter toggles a row (default: false)
+  - `:checked_key` - Key of an item's ticked flag (default: `:checked`)
   """
 
   use Scenic.Component
@@ -90,6 +101,12 @@ defmodule ScenicWidgets.ListSelectorDialog do
     {:ok, scene}
   end
 
+  @impl Scenic.Scene
+  def handle_update(%{items: items}, _opts, scene) do
+    state = State.put_items(scene.assigns.state, items)
+    {:noreply, update_and_render(scene, state)}
+  end
+
   # ─────────────────────────────────────────────────────────────
   # Keyboard Input
   # ─────────────────────────────────────────────────────────────
@@ -98,6 +115,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
   def handle_input({:key, {:key_esc, 1, _}}, _context, scene) do
     emit_cancel(scene)
     {:noreply, scene}
+  end
+
+  def handle_input({:key, {:key_enter, 1, _}}, _context, %{assigns: %{state: %State{checkable: true, selected_index: idx}}} = scene)
+      when is_integer(idx) do
+    {:noreply, toggle(scene, idx)}
   end
 
   def handle_input({:key, {:key_enter, 1, _}}, _context, scene) do
@@ -136,6 +158,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
       # Cancel button
       State.in_rect?(local_x, local_y, cancel_x, cancel_y, btn_w, btn_h) ->
         emit_cancel(scene)
+        {:noreply, scene}
+
+      # Confirm button of a checkable list: the ticks are already done
+      state.checkable and State.in_rect?(local_x, local_y, confirm_x, confirm_y, btn_w, btn_h) ->
+        send_parent_event(scene, {:list_selector_done, scene.assigns.id})
         {:noreply, scene}
 
       # Confirm button
@@ -199,6 +226,16 @@ defmodule ScenicWidgets.ListSelectorDialog do
   # Private Helpers
   # ─────────────────────────────────────────────────────────────
 
+  defp handle_list_click(scene, %State{checkable: true} = state, local_y) do
+    clicked_idx = State.index_at_position(state, local_y)
+
+    if clicked_idx >= 0 and clicked_idx < length(state.items) do
+      {:noreply, toggle(scene, clicked_idx)}
+    else
+      {:noreply, scene}
+    end
+  end
+
   defp handle_list_click(scene, state, local_y) do
     clicked_idx = State.index_at_position(state, local_y)
 
@@ -215,6 +252,12 @@ defmodule ScenicWidgets.ListSelectorDialog do
     else
       {:noreply, scene}
     end
+  end
+
+  defp toggle(scene, index) do
+    {item, state} = State.toggle(scene.assigns.state, index)
+    send_parent_event(scene, {:list_selector_toggled, scene.assigns.id, item})
+    update_and_render(scene, state)
   end
 
   defp update_and_render(scene, state) do
