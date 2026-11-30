@@ -140,6 +140,22 @@ defmodule ScenicWidgets.SideNav.Reducer do
   end
 
   @doc """
+  The `{:sidebar, :expand | :collapse, id}` events a host is owed for the
+  groups whose fold changed between two states: one per group, expands first.
+  A click on a chevron sends these itself; a key (Left, Right) changes the
+  fold through `handle_key_left/1` or `handle_key_right/1`, and the component
+  sends what this returns, so a host that keeps its own copy of the folds
+  hears about a key fold the same way as a click.
+  """
+  def expansion_events(%State{expanded: before}, %State{expanded: now}) do
+    expanded = now |> MapSet.difference(before) |> Enum.sort()
+    collapsed = before |> MapSet.difference(now) |> Enum.sort()
+
+    Enum.map(expanded, &{:sidebar, :expand, &1}) ++
+      Enum.map(collapsed, &{:sidebar, :collapse, &1})
+  end
+
+  @doc """
   Handle Left arrow key:
   - If focused item is expanded: collapse it
   - If focused item is collapsed or has no children: move to parent

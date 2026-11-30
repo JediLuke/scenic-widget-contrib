@@ -221,6 +221,45 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert taller.scroll.offset_y < bottom.scroll.offset_y
   end
 
+  defp a_group(focused_id) do
+    children = [%Item{id: "child", title: "child", type: :page}]
+    group = %Item{id: "grp", title: "grp", type: :group, children: children}
+
+    %{frame: Frame.new(pin: {0, 0}, size: {200, 200}), tree: [group]}
+    |> State.new()
+    |> State.set_focused(focused_id)
+  end
+
+  test "Left on an unfolded group folds it and owes the host a :collapse (M-245)" do
+    open = a_group("grp") |> State.expand("grp")
+    folded = Reducer.handle_key_left(open)
+
+    refute MapSet.member?(folded.expanded, "grp")
+    assert Reducer.expansion_events(open, folded) == [{:sidebar, :collapse, "grp"}]
+  end
+
+  test "Right on a folded group unfolds it and owes the host an :expand (M-245)" do
+    shut = a_group("grp")
+    unfolded = Reducer.handle_key_right(shut)
+
+    assert MapSet.member?(unfolded.expanded, "grp")
+    assert Reducer.expansion_events(shut, unfolded) == [{:sidebar, :expand, "grp"}]
+  end
+
+  test "a key that only moves the focus owes the host nothing (M-245)" do
+    open = a_group("grp") |> State.expand("grp")
+
+    # Right on an unfolded group moves into it; Left on the child moves back up.
+    into = Reducer.handle_key_right(open)
+    assert into.focused_id == "child"
+    assert Reducer.expansion_events(open, into) == []
+
+    back = Reducer.handle_key_left(into)
+    assert back.focused_id == "grp"
+    assert Reducer.expansion_events(into, back) == []
+    assert Reducer.expansion_events(open, Reducer.handle_key_down(open)) == []
+  end
+
   defp five_rows(active_id) do
     tree =
       for index <- 1..5 do

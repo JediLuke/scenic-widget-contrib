@@ -1212,6 +1212,10 @@ defmodule ScenicWidgets.SideNav do
         |> assign(state: new_state, graph: graph)
         |> push_graph(graph)
 
+      # A key that folds or unfolds a group tells the parent, as a chevron
+      # click does.
+      Enum.each(Reducer.expansion_events(state, new_state), &send_parent_event(scene, &1))
+
       {:noreply, scene}
     else
       {:noreply, scene}
