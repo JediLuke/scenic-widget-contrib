@@ -62,10 +62,17 @@ defmodule ScenicWidgets.SideNav.Api do
 
   @doc """
   Set the active (selected) item.
-  Automatically expands ancestors to make it visible.
+  Automatically expands ancestors to make it visible. When the active row
+  moves, a one-row selection moves with it (`State.selection_follows_active/1`).
   """
-  def set_active(%State{} = state, item_id) do
+  def set_active(%State{active_id: item_id} = state, item_id) do
     State.set_active(state, item_id)
+  end
+
+  def set_active(%State{} = state, item_id) do
+    state
+    |> State.set_active(item_id)
+    |> State.selection_follows_active()
   end
 
   @doc """

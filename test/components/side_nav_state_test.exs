@@ -1,7 +1,7 @@
 defmodule ScenicWidgets.SideNav.StateTest do
   use ExUnit.Case, async: true
 
-  alias ScenicWidgets.SideNav.{Item, State}
+  alias ScenicWidgets.SideNav.{Api, Item, Reducer, State}
   alias Widgex.Frame
 
   test "reserves bottom clearance only when horizontal scrolling is present" do
@@ -219,5 +219,46 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert taller.scroll.viewport_height == 1_300
     assert taller.scroll.offset_y == Widgex.Scroll.ScrollState.max_offset_y(taller.scroll)
     assert taller.scroll.offset_y < bottom.scroll.offset_y
+  end
+
+  defp five_rows(active_id) do
+    tree =
+      for index <- 1..5 do
+        %Item{id: "file-#{index}", title: "file-#{index}", type: :page}
+      end
+
+    State.new(%{
+      frame: Frame.new(pin: {0, 0}, size: {200, 200}),
+      tree: tree,
+      active_id: active_id
+    })
+  end
+
+  test "a host moving the active row takes a one-row selection with it" do
+    clicked = five_rows("file-1") |> State.select("file-1")
+
+    moved = Api.set_active(clicked, "file-4")
+    assert moved.active_id == "file-4"
+    assert moved.selected_ids == MapSet.new(["file-4"])
+    assert moved.selection_anchor == "file-4"
+
+    # The same active id again (a host's re-render) leaves the selection alone.
+    folder = State.select(moved, "file-2")
+    assert Api.set_active(folder, "file-4").selected_ids == MapSet.new(["file-2"])
+
+    # Several rows are the user's operation set: they stay.
+    several = State.select(folder, "file-3", [:ctrl])
+    kept = Api.set_active(several, "file-5")
+    assert kept.active_id == "file-5"
+    assert kept.selected_ids == MapSet.new(["file-2", "file-3"])
+  end
+
+  test "Enter on a focused row makes it the selection as well as the active row" do
+    clicked = five_rows("file-1") |> State.select("file-1")
+    focused = State.set_focused(clicked, "file-3")
+
+    assert {:navigate, "file-3", entered} = Reducer.handle_key_enter(focused)
+    assert entered.active_id == "file-3"
+    assert entered.selected_ids == MapSet.new(["file-3"])
   end
 end

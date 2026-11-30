@@ -175,7 +175,9 @@ defmodule ScenicWidgets.SideNav.Reducer do
     current = state.focused_id || state.active_id
 
     if current do
-      new_state = State.set_active(state, current)
+      # Enter on a row is a plain click on it: the row becomes the
+      # selection as well as the active row.
+      new_state = state |> State.select(current) |> State.set_active(current)
       {:navigate, current, new_state}
     else
       {:noop, state}

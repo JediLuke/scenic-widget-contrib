@@ -475,6 +475,21 @@ defmodule ScenicWidgets.SideNav.State do
   end
 
   @doc """
+  A host moving the active row takes a one-row selection with it, so the
+  row clicked before keeps no selection fill beside the new active row. A
+  selection of several rows is the user's operation set and stays.
+  """
+  def selection_follows_active(%__MODULE__{active_id: nil} = state), do: state
+
+  def selection_follows_active(%__MODULE__{active_id: item_id} = state) do
+    if MapSet.size(state.selected_ids) == 1 do
+      %{state | selected_ids: MapSet.new([item_id]), selection_anchor: item_id}
+    else
+      state
+    end
+  end
+
+  @doc """
   Set the focused item (for keyboard navigation).
   """
   def set_focused(%__MODULE__{} = state, item_id) do
