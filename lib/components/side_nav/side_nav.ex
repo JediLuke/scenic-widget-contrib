@@ -486,6 +486,24 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
+  # The pointer left the hovered row. Scenic sends `:cursor_leave` to the scene
+  # whose primitive the pointer left, after the `:cursor_pos` for whatever it
+  # moved onto: a row of ours has already taken the hover by then, so only a
+  # leave from the row that still holds it clears it. That is the one way the
+  # nav learns the pointer went off it (onto the host's river, a dialog, or out
+  # of the window), so no row stays lit there.
+  def handle_input({:cursor_leave, _coords}, {:row_click, item_id}, scene) do
+    state = scene.assigns.state
+
+    if state.hovered_id == item_id do
+      new_state = %{state | hovered_id: nil}
+      graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+    else
+      {:noreply, scene}
+    end
+  end
+
   # Handle click on CHEVRON - toggle expand/collapse
   # Note: Uses debounce to prevent double-click issues
   def handle_input(
