@@ -9,6 +9,7 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   import Scenic.Primitives
 
   alias ScenicWidgets.ListSelectorDialog.State
+  alias ScenicWidgets.MenuBar.TextHelper
 
   @tick_box_size 14
   @tick_box_width 24
@@ -92,17 +93,19 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
         description = State.item_description(state, item)
 
         text_x = if state.checkable, do: dims.list_padding + 10 + @tick_box_width, else: dims.list_padding + 10
+        room = dims.list_padding + item_w - 10 - text_x
 
         g
         |> rrect({item_w, dims.item_height - 5, 4},
             fill: bg_color,
             translate: {dims.list_padding, item_y})
         |> render_tick_box(state, item, item_y)
-        |> text(name,
+        |> text(cut_to(name, room, 14),
+            id: {:list_selector_item_name, idx},
             translate: {text_x, item_y + 22},
             fill: theme.item_text,
             font_size: 14)
-        |> text(description,
+        |> text(cut_to(description, room, 11),
             id: {:list_selector_item_description, idx},
             translate: {text_x, item_y + 40},
             fill: description_fill(theme, idx == state.selected_index),
@@ -111,6 +114,16 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
         g
       end
     end)
+  end
+
+  # A name or description wider than its row is cut with the menu bar's
+  # ellipsis and measure, as SideNav cuts its rows, so it neither runs past the
+  # row's fill nor over the scrollbar (Merlinex M-237)
+  defp cut_to(text, width, font_size) do
+    case TextHelper.truncate_text(text, width, font: :roboto, font_size: font_size) do
+      {:ok, text} -> text
+      {:truncated, text} -> text
+    end
   end
 
   # The selected row's description is drawn on the selection fill, where the
