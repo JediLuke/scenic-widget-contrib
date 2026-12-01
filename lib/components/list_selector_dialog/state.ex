@@ -255,10 +255,31 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   the list scrolls only when the pointer is over it, so a wheel over the
   window behind the dialog (or the dialog's title and buttons) leaves the
   list where it is, as the river and the sidebar each scroll only under the
-  pointer (Merlinex F-271).
+  pointer (Merlinex F-271). After a scroll the hover is the row now under
+  the pointer, the one a press would take (Merlinex F-279).
   """
   def wheel(%__MODULE__{} = state, pos, dy) do
-    if in_list?(state, pos), do: scroll(state, -dy * 20), else: state
+    if in_list?(state, pos) do
+      scrolled = scroll(state, -dy * 20)
+      # The content moved under a still pointer: the lit row is the one under
+      # it now, the one a press would take (Merlinex F-279).
+      set_hover(scrolled, hover_at(scrolled, pos))
+    else
+      state
+    end
+  end
+
+  @doc """
+  The index of the row under window position `pos`, or nil when the pointer
+  is off the rows (outside the list, on its scrollbar, or past the last row).
+  """
+  def hover_at(%__MODULE__{items: items} = state, {_x, y} = pos) do
+    if in_rows?(state, pos) do
+      idx = index_at_position(state, y - state.dialog_y)
+      if idx >= 0 and idx < length(items), do: idx, else: nil
+    else
+      nil
+    end
   end
 
   @doc """

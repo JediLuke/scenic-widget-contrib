@@ -226,15 +226,7 @@ defmodule ScenicWidgets.ListSelectorDialog do
 
   def handle_input({:cursor_pos, coords}, _context, scene) do
     state = scene.assigns.state
-    {_x, y} = coords
-    local_y = y - state.dialog_y
-
-    hover_index = if State.in_rows?(state, coords) do
-      idx = State.index_at_position(state, local_y)
-      if idx >= 0 and idx < length(state.items), do: idx, else: nil
-    else
-      nil
-    end
+    hover_index = State.hover_at(state, coords)
 
     if hover_index != state.hover_index do
       state = State.set_hover(state, hover_index)
@@ -244,12 +236,13 @@ defmodule ScenicWidgets.ListSelectorDialog do
     end
   end
 
-  # The wheel scrolls the list only with the pointer over it (State.wheel/3).
+  # The wheel scrolls the list only with the pointer over it, and the hover
+  # follows the row now under the pointer (State.wheel/3).
   def handle_input({:cursor_scroll, {{_dx, dy}, pos}}, _context, scene) do
     state = scene.assigns.state
     new_state = State.wheel(state, pos, dy)
 
-    if new_state.scroll_offset != state.scroll_offset do
+    if new_state != state do
       {:noreply, update_and_render(scene, new_state)}
     else
       {:noreply, scene}
