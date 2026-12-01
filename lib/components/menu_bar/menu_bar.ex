@@ -73,9 +73,12 @@ defmodule ScenicWidgets.MenuBar do
   ## Options
 
   - `:ignore_press_after_item_ms` - For this many milliseconds after an item
-    is chosen the bar swallows a press that hits nothing on it (with its
-    release), so the second press of a double-click on the item does not act
-    on what was under the closed dropdown (default 0: off).
+    is chosen the bar swallows a left press inside the closed dropdown, within
+    4 px of the press that chose the item (with its release), so the second
+    press of a double-click on the item does not act on what was under the
+    dropdown (default 0: off). Every other press in that window (elsewhere,
+    or on a dialog the item opened) is passed on to what is under it. A right
+    or middle press in the window is dropped.
 
   ## Events
 
@@ -349,19 +352,23 @@ defmodule ScenicWidgets.MenuBar do
   end
 
   # Just after an item was chosen the bar holds the pointer's presses for
-  # `ignore_press_after_item_ms` (see `arm_press_guard/1`): a press that hits
-  # nothing on the bar is the second press of a double-click on the item, and
-  # is swallowed with its release, so it does not act on whatever was under
-  # the closed dropdown (Merlinex M-288, F-218). A press on a header opens
-  # that menu as usual.
-  def handle_input({:cursor_button, {:btn_left, 1, [], coords}}, context,
-        %{assigns: %{press_guard: {:armed, ref}}} = scene) do
-    if press_swallowed?(scene.assigns.state, coords) do
+  # `ignore_press_after_item_ms` (see `arm_press_guard/2`): a press within
+  # @double_press_px of the press that chose the item, off the bar's headers,
+  # is the second press of a double-click on the item, and is swallowed with
+  # its release, so it does not act on whatever was under the closed dropdown
+  # (Merlinex M-288, F-218). Any other press ends the guard and goes back
+  # through the viewport to what is under it (a header, the prompt or dialog
+  # the item opened).
+  def handle_input({:cursor_button, {:btn_left, 1, _mods, coords}} = press, _context,
+        %{assigns: %{press_guard: {:armed, ref, item_point}}} = scene) do
+    if press_swallowed?(scene.assigns.state, item_point, coords) do
       {:noreply, assign(scene, press_guard: {:until_release, ref})}
     else
       :ok = release_input(scene)
-      handle_input({:cursor_button, {:btn_left, 1, [], coords}}, context,
-        assign(scene, press_guard: nil))
+      # Both casts go to the viewport in order: the capture is gone when the
+      # press is routed again.
+      :ok = Scenic.ViewPort.Input.send(scene.viewport, press)
+      {:noreply, assign(scene, press_guard: nil)}
     end
   end
 
@@ -384,7 +391,7 @@ defmodule ScenicWidgets.MenuBar do
           release_input(scene)
         end
 
-        scene = arm_press_guard(scene)
+        scene = arm_press_guard(scene, coords)
 
         # Send event to parent
         send_parent_event(scene, {:menu_item_clicked, item_id})
@@ -413,19 +420,25 @@ defmodule ScenicWidgets.MenuBar do
     end
   end
 
+  @double_press_px 4
+
   @doc """
-  Whether a press at `coords`, while the bar guards the moment after an item
-  was chosen, is swallowed: it hits nothing on the bar (no header), so it can
-  only be the second press of a double-click on the item.
+  Whether a press at `coords`, while the bar guards the moment after the
+  press at `item_point` chose an item, is swallowed: it hits nothing on the
+  bar (no header) and lands within #{@double_press_px} px of `item_point`,
+  inside the closed dropdown, so it is the second press of a double-click on
+  the item.
   """
-  def press_swallowed?(%State{} = state, coords) do
-    Reducer.handle_click(state, coords) == {:noop, state}
+  def press_swallowed?(%State{} = state, {ix, iy}, {x, y} = coords) do
+    abs(x - ix) <= @double_press_px and abs(y - iy) <= @double_press_px and
+      Reducer.handle_click(state, coords) == {:noop, state}
   end
 
   # A host that sets `ignore_press_after_item_ms` (default 0, off) in the
-  # bar's data has the bar take the pointer's presses for that long after an
-  # item is chosen; `handle_input/3` swallows one that hits nothing on the bar.
-  defp arm_press_guard(scene) do
+  # bar's data has the bar take the pointer's presses for that long after the
+  # press at `item_point` chose an item; `handle_input/3` swallows one at that
+  # point and passes any other on.
+  defp arm_press_guard(scene, item_point) do
     case Map.get(scene.assigns.data, :ignore_press_after_item_ms, 0) do
       0 ->
         scene
@@ -434,18 +447,24 @@ defmodule ScenicWidgets.MenuBar do
         :ok = capture_input(scene, [:cursor_button])
         ref = make_ref()
         Process.send_after(self(), {:end_press_guard, ref}, ms)
-        assign(scene, press_guard: {:armed, ref})
+        assign(scene, press_guard: {:armed, ref, item_point})
     end
   end
 
   @impl true
-  def handle_info({:end_press_guard, ref}, %{assigns: %{press_guard: {_, ref}}} = scene) do
-    :ok = release_input(scene)
-    {:noreply, assign(scene, press_guard: nil)}
-  end
+  def handle_info({:end_press_guard, ref}, %{assigns: %{press_guard: {:armed, ref, _}}} = scene),
+    do: end_press_guard(scene)
+
+  def handle_info({:end_press_guard, ref}, %{assigns: %{press_guard: {:until_release, ref}}} = scene),
+    do: end_press_guard(scene)
 
   # A guard that already ended (a press on a header, its release).
   def handle_info({:end_press_guard, _ref}, scene), do: {:noreply, scene}
+
+  defp end_press_guard(scene) do
+    :ok = release_input(scene)
+    {:noreply, assign(scene, press_guard: nil)}
+  end
 
   # Handle capture/release based on menu open/close transitions
   defp handle_input_capture_transition(scene, nil, new_menu) when not is_nil(new_menu) do
