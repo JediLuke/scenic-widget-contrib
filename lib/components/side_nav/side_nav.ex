@@ -988,12 +988,15 @@ defmodule ScenicWidgets.SideNav do
 
   # Plain Home/End only: a host may give Ctrl+Home/Ctrl+End to another
   # pane (Merlinex's story river), and one keystroke should move one thing.
-  def handle_input({:key, {:key_home, 1, []}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_home/1)
-  end
-
-  def handle_input({:key, {:key_end, 1, []}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_end/1)
+  # Caps Lock and Num Lock are no modifier: the local driver lists them
+  # while they are on, and Home/End must still work then.
+  def handle_input({:key, {key, 1, mods}}, _context, scene)
+      when key in [:key_home, :key_end] do
+    case {key, plain_key?(mods)} do
+      {:key_home, true} -> handle_keyboard(scene, &Reducer.handle_key_home/1)
+      {:key_end, true} -> handle_keyboard(scene, &Reducer.handle_key_end/1)
+      {_key, false} -> {:noreply, scene}
+    end
   end
 
   def handle_input(
@@ -1028,6 +1031,12 @@ defmodule ScenicWidgets.SideNav do
   def handle_input(_input, _context, scene) do
     {:noreply, scene}
   end
+
+  @doc """
+  True when a key's modifier list holds no modifier but a lock key.
+  Caps Lock and Num Lock are listed by the local driver while they are on.
+  """
+  def plain_key?(mods), do: mods -- [:caps_lock, :num_lock] == []
 
   # Where would a drop at these coordinates land, and would it be allowed?
   #
