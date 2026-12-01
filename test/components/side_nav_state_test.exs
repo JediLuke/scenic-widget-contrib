@@ -363,4 +363,15 @@ defmodule ScenicWidgets.SideNav.StateTest do
     unhovered = %{hovered | hovered_id: nil}
     assert State.leave_row(unhovered, "file-2") == unhovered
   end
+
+  test "a fetch hands the parent the SideNav's state, focus included (Merlinex M-260)" do
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {200, 100}), tree: []})
+
+    for focused <- [true, false] do
+      scene = %Scenic.Scene{assigns: %{state: %{state | focused: focused}}}
+
+      assert {:reply, {:ok, %State{focused: ^focused}}, ^scene} =
+               ScenicWidgets.SideNav.handle_fetch(self(), scene)
+    end
+  end
 end

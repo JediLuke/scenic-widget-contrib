@@ -294,6 +294,18 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene}
   end
 
+  @doc """
+  Hands the parent the SideNav's whole state, as TextField's `handle_fetch/2`
+  does: `{:ok, %ScenicWidgets.SideNav.State{}}`. A host reads `focused` from
+  it to know whether the sidebar holds the keyboard before a modal takes it,
+  and whether to give it back after (Merlinex M-260): a click on a row
+  focuses the SideNav without telling the host every time.
+  """
+  @impl Scenic.Scene
+  def handle_fetch(_from, scene) do
+    {:reply, {:ok, scene.assigns.state}, scene}
+  end
+
   @impl Scenic.Scene
   def handle_input(
         {:cursor_button, {:btn_left, 1, _mods, coords}},
