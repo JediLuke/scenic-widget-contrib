@@ -55,7 +55,9 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
           translate: {20, 75})
       # Clipped list content
       |> group(fn list_g ->
-        render_items(list_g, state)
+        list_g
+        |> render_items(state)
+        |> render_empty_label(state)
       end,
         scissor: {dims.dialog_width - 40, dims.list_height},
         translate: {20, 75})
@@ -115,6 +117,19 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   # muted grey of the other rows can hardly be read (Merlinex M-246)
   defp description_fill(theme, true = _selected?), do: theme.item_description_selected
   defp description_fill(theme, false), do: theme.item_description
+
+  # A host's line saying why the box is empty, drawn where the first row would be
+  defp render_empty_label(graph, %State{items: [], empty_label: label} = state) when is_binary(label) do
+    %{dimensions: dims, theme: theme} = state
+
+    text(graph, label,
+      id: :list_selector_empty_label,
+      translate: {dims.list_padding + 10, dims.list_padding + 22},
+      fill: theme.item_description,
+      font_size: 14)
+  end
+
+  defp render_empty_label(graph, _state), do: graph
 
   # A checkable row's tick box, left of its name; a tick inside when checked
   defp render_tick_box(graph, %State{checkable: false}, _item, _item_y), do: graph

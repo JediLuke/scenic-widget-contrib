@@ -48,6 +48,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:title` - Dialog title (default: "Select Item")
   - `:subtitle` - Subtitle text (default: "Choose an item from the list:")
   - `:items` - List of items to display (default: [])
+  - `:empty_label` - Line drawn inside the list box while there are no items
+    (default: nil, nothing drawn)
   - `:item_key` - Key to use for item display name (default: `:name`)
   - `:item_description_key` - Key for item description (default: `:description`)
   - `:confirm_label` - Confirm button label (default: "OK")
