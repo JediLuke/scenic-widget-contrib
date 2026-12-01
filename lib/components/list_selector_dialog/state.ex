@@ -60,7 +60,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :last_click_time,
     :double_click_ms,
     :checkable,
-    :checked_key
+    :checked_key,
+    :opened_at,
+    :ignore_outside_press_ms
   ]
 
   @doc """
@@ -84,6 +86,11 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   - `:checkable` - Draw a tick box per row; a click or Enter ticks or unticks
     the row instead of confirming it (default: false)
   - `:checked_key` - Key holding an item's ticked flag (default: `:checked`)
+  - `:ignore_outside_press_ms` - A press outside the dialog within this many
+    ms of its opening is ignored instead of cancelling it (default: 0, every
+    outside press cancels). A host that opens the dialog on a button press
+    sets it so the second press of a double-click on that button, which
+    lands on the backdrop, does not close what the first opened.
   """
   def new(opts) do
     frame = opts[:frame] || raise ArgumentError, "frame is required"
@@ -116,7 +123,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       last_click_time: 0,
       double_click_ms: opts[:double_click_ms] || 400,
       checkable: opts[:checkable] == true,
-      checked_key: opts[:checked_key] || :checked
+      checked_key: opts[:checked_key] || :checked,
+      opened_at: System.monotonic_time(:millisecond),
+      ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0
     }
   end
 
@@ -210,6 +219,16 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     }
 
     {is_double, new_state}
+  end
+
+  @doc """
+  True when a press outside the dialog at `now` (monotonic ms) comes within
+  `:ignore_outside_press_ms` of the dialog opening, so it must not cancel it:
+  the tail of the double-click that opened the dialog.
+  """
+  def outside_press_ignored?(%__MODULE__{opened_at: opened_at, ignore_outside_press_ms: ms}, now)
+      when is_integer(now) do
+    now - opened_at < ms
   end
 
   @doc """

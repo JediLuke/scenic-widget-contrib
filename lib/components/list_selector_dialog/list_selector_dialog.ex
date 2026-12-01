@@ -57,6 +57,9 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:double_click_ms` - Double-click threshold in ms (default: 400)
   - `:checkable` - Tick boxes; click/Enter toggles a row (default: false)
   - `:checked_key` - Key of an item's ticked flag (default: `:checked`)
+  - `:ignore_outside_press_ms` - Ignore a press outside the dialog within this
+    many ms of its opening (default: 0): the second press of a double-click
+    on the button that opened it
   """
 
   use Scenic.Component
@@ -182,6 +185,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
       # Click in list area
       State.in_list_area?(state, local_y) ->
         handle_list_click(scene, state, local_y)
+
+      # The second press of the double-click that opened the dialog
+      not State.in_dialog?(state, local_x, local_y) and
+          State.outside_press_ignored?(state, System.monotonic_time(:millisecond)) ->
+        {:noreply, scene}
 
       # Click outside dialog = cancel
       not State.in_dialog?(state, local_x, local_y) ->
