@@ -26,7 +26,8 @@ defmodule ScenicWidgets.SideNav.Api do
   @doc """
   Fold a host's new props into a running navigator, as `handle_update/3`
   does when the host re-renders: the frame, the theme, the tree and the
-  active item are the host's; the scroll offset (clamped to a new frame),
+  active item, and whether the pointer reaches the nav (`pointer?`), are
+  the host's; the scroll offset (clamped to a new frame),
   the expanded folders and the selection stay the user's.
 
   The frame and theme go in first, so the tree's bounds and content size
@@ -38,6 +39,7 @@ defmodule ScenicWidgets.SideNav.Api do
     |> Map.put(:theme, Map.merge(state.theme, Map.get(data, :theme, %{})))
     |> update_tree(tree)
     |> take_active(Map.get(data, :active_id))
+    |> State.take_pointer(Map.get(data, :pointer?, true))
   end
 
   # The host's props name the active row on every re-render, often a row the

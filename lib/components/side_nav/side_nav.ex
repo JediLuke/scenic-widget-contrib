@@ -41,6 +41,10 @@ defmodule ScenicWidgets.SideNav do
         id: :sidebar
       )
 
+  `pointer?: false` (default `true`) keeps the wheel and the hover off the
+  nav, for a host whose modal dialog covers it; the host re-renders with
+  `pointer?: true` when the dialog closes.
+
   ## Events
 
   SideNav sends these events to the parent scene:
@@ -473,7 +477,7 @@ defmodule ScenicWidgets.SideNav do
   # Handle cursor position for hover effects (via hit-tested primitive)
   def handle_input({:cursor_pos, _coords}, {:row_click, item_id}, scene) do
     state = scene.assigns.state
-    new_state = Map.put(state, :hovered_id, item_id)
+    new_state = State.hover_row(state, item_id)
 
     if new_state != state do
       graph = Renderizer.update_render(scene.assigns.graph, state, new_state)

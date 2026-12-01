@@ -82,7 +82,13 @@ defmodule ScenicWidgets.SideNav.State do
     :scrollbar_drag_start,
     :scrollbar_drag_offset,
     # Component-level keyboard focus — all key input is ignored while false
-    focused: false
+    focused: false,
+    # Whether the pointer reaches the nav: the wheel scrolls it and a row under
+    # the pointer is drawn hovered. A host sets `pointer?: false` while a modal
+    # dialog's backdrop covers the nav, so nothing moves or lights up behind it.
+    # Clicks are the host's to stop: they arrive by hit-testing, under its
+    # backdrop.
+    pointer?: true
   ]
 
   @default_theme %{
@@ -188,7 +194,8 @@ defmodule ScenicWidgets.SideNav.State do
       item_bounds: item_bounds,
       scrollbar_drag: nil,
       scrollbar_drag_start: nil,
-      scrollbar_drag_offset: nil
+      scrollbar_drag_offset: nil,
+      pointer?: Map.get(data, :pointer?, true)
     }
   end
 
@@ -509,6 +516,20 @@ defmodule ScenicWidgets.SideNav.State do
   """
   def leave_row(%__MODULE__{hovered_id: item_id} = state, item_id), do: %{state | hovered_id: nil}
   def leave_row(%__MODULE__{} = state, _item_id), do: state
+
+  @doc """
+  The pointer moved over `item_id`'s row: it is drawn hovered, unless the
+  pointer does not reach the nav (`pointer?: false`, a host's modal over it).
+  """
+  def hover_row(%__MODULE__{pointer?: true} = state, item_id), do: %{state | hovered_id: item_id}
+  def hover_row(%__MODULE__{pointer?: false} = state, _item_id), do: %{state | hovered_id: nil}
+
+  @doc """
+  Whether the pointer reaches the nav (the `pointer?` prop). Taking it away
+  drops the hover, so no row stays lit under the host's modal.
+  """
+  def take_pointer(%__MODULE__{} = state, true), do: %{state | pointer?: true}
+  def take_pointer(%__MODULE__{} = state, false), do: %{state | pointer?: false, hovered_id: nil}
 
   @doc """
   Set the focused item (for keyboard navigation).

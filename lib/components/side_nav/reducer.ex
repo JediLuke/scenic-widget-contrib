@@ -245,6 +245,10 @@ defmodule ScenicWidgets.SideNav.Reducer do
   Accepts either {dx, dy} or {{dx, dy}, coords} format.
   Returns {:scroll_changed, new_state} or {:noop, state}
   """
+  # The pointer does not reach the nav (a host's modal over it): the wheel
+  # moves nothing.
+  def handle_scroll_input(%State{pointer?: false} = state, _payload), do: {:noop, state}
+
   def handle_scroll_input(%State{} = state, {{dx, dy}, _coords}) do
     # Full scroll event with coords - extract delta
     do_scroll(state, dx, dy)
