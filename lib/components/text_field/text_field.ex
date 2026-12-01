@@ -1367,14 +1367,21 @@ defmodule ScenicWidgets.TextField do
       sync_codepoint_capture(scene, old_state, new_state)
       graph = Renderer.initial_render(Graph.build(), new_state)
 
-      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+      # A host re-renders every field it holds when anything changes (Merlinex
+      # pushes props to every open card's fields on each create or save), so
+      # most updates land on a field nobody is touching. Building and pushing
+      # the graph leaves garbage, and a process that then sits idle never
+      # collects it: 400 idle fields held 4.8 GB of it (Merlinex M-340).
+      # Hibernating after an update collects it and shrinks the heap to the
+      # field's live state.
+      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph), :hibernate}
     else
       if old_state.cursor_timer, do: :timer.cancel(old_state.cursor_timer)
       if holds_keyboard?(old_state), do: release_input(scene, :codepoint)
       if old_state.source, do: Scenic.PubSub.unsubscribe(old_state.source)
       if old_state.highlight_source, do: Scenic.PubSub.unsubscribe(old_state.highlight_source)
       {:ok, scene} = init(scene, data, opts)
-      {:noreply, scene}
+      {:noreply, scene, :hibernate}
     end
   end
 
