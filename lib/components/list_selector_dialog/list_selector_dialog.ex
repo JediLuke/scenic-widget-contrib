@@ -32,7 +32,7 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `{:list_selector_confirmed, id, selected_item}` - When user confirms selection
   - `{:list_selector_cancelled, id}` - When user cancels (Escape, Cancel button, or click outside)
 
-  With `checkable: true` a click on a row, or Enter, ticks or unticks it and
+  With `checkable: true` a click on a row, Enter or Space ticks or unticks it and
   the dialog stays open:
 
   - `{:list_selector_toggled, id, item}` - the item as it now is (its
@@ -57,7 +57,7 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:theme` - Map of theme color overrides
   - `:dimensions` - Map of dimension overrides
   - `:double_click_ms` - Double-click threshold in ms (default: 400)
-  - `:checkable` - Tick boxes; click/Enter toggles a row (default: false)
+  - `:checkable` - Tick boxes; click/Enter/Space toggles a row (default: false)
   - `:checked_key` - Key of an item's ticked flag (default: `:checked`)
   - `:ignore_outside_press_ms` - Ignore a press outside the dialog within this
     many ms of its opening (default: 0): the second press of a double-click
@@ -129,8 +129,10 @@ defmodule ScenicWidgets.ListSelectorDialog do
     {:noreply, scene}
   end
 
-  def handle_input({:key, {:key_enter, 1, _}}, _context, %{assigns: %{state: %State{checkable: true, selected_index: idx}}} = scene)
-      when is_integer(idx) do
+  # Enter or Space ticks or unticks the selected row of a checkable list
+  # (Space is the usual key for a tick box)
+  def handle_input({:key, {key, 1, _}}, _context, %{assigns: %{state: %State{checkable: true, selected_index: idx}}} = scene)
+      when key in [:key_enter, :key_space] and is_integer(idx) do
     {:noreply, toggle(scene, idx)}
   end
 

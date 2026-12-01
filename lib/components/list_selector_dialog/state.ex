@@ -90,7 +90,7 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   - `:theme` - Map of theme colors (merged with defaults)
   - `:dimensions` - Map of dimension overrides (merged with defaults)
   - `:double_click_ms` - Double-click detection threshold in ms (default: 400)
-  - `:checkable` - Draw a tick box per row; a click or Enter ticks or unticks
+  - `:checkable` - Draw a tick box per row; a click, Enter or Space ticks or unticks
     the row instead of confirming it (default: false)
   - `:checked_key` - Key holding an item's ticked flag (default: `:checked`)
   - `:ignore_outside_press_ms` - A press outside the dialog within this many
