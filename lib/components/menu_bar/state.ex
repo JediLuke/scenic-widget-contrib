@@ -190,6 +190,24 @@ defmodule ScenicWidgets.MenuBar.State do
   end
 
   @doc """
+  The item a press at `{x, y}` chooses in the open menu `state`: an item of an
+  open sub-menu or of the dropdown, or nil (a sub-menu's own row, outside,
+  or no menu open). Reads only, so no item action runs.
+  """
+  def item_at(state, coords) do
+    case point_in_sub_menu?(state, coords) do
+      {:ok, {_parent_id, _sub_menu_id, item_id}} when not is_nil(item_id) ->
+        item_id
+
+      _ ->
+        case point_in_dropdown?(state, coords) do
+          {true, {item_id, :item}} -> item_id
+          _ -> nil
+        end
+    end
+  end
+
+  @doc """
   Check if a point is within any active sub-menu area at any nesting level.
   Returns {:ok, {parent_id, sub_menu_id, item_id}} if hovering over a sub-menu item,
   or :not_in_sub_menu if not in any sub-menu.
