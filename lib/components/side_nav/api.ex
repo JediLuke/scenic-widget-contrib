@@ -24,6 +24,21 @@ defmodule ScenicWidgets.SideNav.Api do
   alias Widgex.Scroll.ScrollState
 
   @doc """
+  A host re-rendered with new props (`handle_update/3`); `old` are the props
+  it gave last. When only `pointer?` changed (a modal dialog opened or closed
+  over the nav), only the pointer is taken: the tree, the frame and the active
+  row are the ones the nav already holds, so a row the user just clicked
+  keeps its selection. Any other change is `take_update/2`.
+  """
+  def take_props(%State{} = state, old, new) do
+    if Map.delete(old, :pointer?) == Map.delete(new, :pointer?) do
+      State.take_pointer(state, Map.get(new, :pointer?, true))
+    else
+      take_update(state, new)
+    end
+  end
+
+  @doc """
   Fold a host's new props into a running navigator, as `handle_update/3`
   does when the host re-renders: the frame, the theme, the tree and the
   active item, and whether the pointer reaches the nav (`pointer?`), are

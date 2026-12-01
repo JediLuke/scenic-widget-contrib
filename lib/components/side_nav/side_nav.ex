@@ -125,7 +125,7 @@ defmodule ScenicWidgets.SideNav do
 
     scene =
       scene
-      |> assign(state: state, graph: graph)
+      |> assign(state: state, graph: graph, props: data)
       |> push_graph(graph)
 
     # Keyboard, plus scroll.
@@ -166,12 +166,12 @@ defmodule ScenicWidgets.SideNav do
   @impl Scenic.Scene
   def handle_update(data, _opts, scene) do
     {:ok, data} = validate(data)
-    new_state = Api.take_update(scene.assigns.state, data)
+    new_state = Api.take_props(scene.assigns.state, scene.assigns.props, data)
     graph = Renderizer.initial_render(Graph.build(), new_state)
 
     scene =
       scene
-      |> assign(state: new_state, graph: graph)
+      |> assign(state: new_state, graph: graph, props: data)
       |> push_graph(graph)
 
     register_semantic_elements(scene, new_state)

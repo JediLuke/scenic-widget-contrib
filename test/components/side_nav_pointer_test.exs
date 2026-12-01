@@ -42,4 +42,22 @@ defmodule ScenicWidgets.SideNav.PointerTest do
     assert uncovered.pointer?
     assert {:scroll_changed, _} = Reducer.handle_scroll_input(uncovered, {{0, -3}, {10, 10}})
   end
+
+  test "props that change only pointer? keep the row the user clicked selected" do
+    state = tall_nav(%{active_id: "row-1"})
+    props = %{frame: state.frame, tree: state.tree, active_id: "row-1"}
+    # The user clicked row 5: it is selected now, while
+    # the host still names row 1 (a click that opens the host's dialog).
+    clicked = State.select(state, "row-5")
+    assert MapSet.member?(clicked.selected_ids, "row-5")
+
+    covered = Api.take_props(clicked, props, Map.put(props, :pointer?, false))
+    refute covered.pointer?
+    assert covered.selected_ids == clicked.selected_ids
+
+    # A real change of props still takes the host's active row.
+    moved = Api.take_props(clicked, props, %{props | active_id: "row-2"})
+    assert moved.active_id == "row-2"
+    refute MapSet.member?(moved.selected_ids, "row-5")
+  end
 end
