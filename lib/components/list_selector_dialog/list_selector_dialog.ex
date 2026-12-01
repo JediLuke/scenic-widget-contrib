@@ -184,8 +184,9 @@ defmodule ScenicWidgets.ListSelectorDialog do
         end
         {:noreply, scene}
 
-      # Click in list area
-      State.in_list_area?(state, local_y) ->
+      # Click on the list (its drawn rect: a press beside the dialog level
+      # with the list is outside, and ticked a row before Merlinex M-352)
+      State.in_list?(state, coords) ->
         handle_list_click(scene, state, local_y)
 
       # The second press of the double-click that opened the dialog
@@ -205,12 +206,10 @@ defmodule ScenicWidgets.ListSelectorDialog do
 
   def handle_input({:cursor_pos, coords}, _context, scene) do
     state = scene.assigns.state
-    {x, y} = coords
-
-    local_x = x - state.dialog_x
+    {_x, y} = coords
     local_y = y - state.dialog_y
 
-    hover_index = if State.in_list_area?(state, local_y) do
+    hover_index = if State.in_list?(state, coords) do
       idx = State.index_at_position(state, local_y)
       if idx >= 0 and idx < length(state.items), do: idx, else: nil
     else
