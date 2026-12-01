@@ -110,6 +110,16 @@ defmodule ScenicWidgets.SideNav.Api do
   end
 
   @doc """
+  Take rows out of the selection: the host saying "these rows no longer
+  stand for anything current" (a `{:deselect, ids}` put), e.g. a document
+  row whose document was closed. Ids not selected are ignored; the active
+  row, the keyboard focus and the expansion stay as they are.
+  """
+  def deselect(%State{} = state, item_ids) when is_list(item_ids) do
+    %{state | selected_ids: MapSet.difference(state.selected_ids, MapSet.new(item_ids))}
+  end
+
+  @doc """
   Toggle expansion state of a node.
   """
   def toggle_expand(%State{} = state, item_id) do

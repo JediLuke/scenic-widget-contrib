@@ -273,6 +273,19 @@ defmodule ScenicWidgets.SideNav.StateTest do
     })
   end
 
+  test "a host's deselect takes only the named rows out of the selection" do
+    several = five_rows("file-1") |> State.select("file-2") |> State.select("file-3", [:ctrl])
+
+    left = Api.deselect(several, ["file-2", "file-5"])
+    assert left.selected_ids == MapSet.new(["file-3"])
+    # The active row and the keyboard focus are not the selection's to move.
+    assert left.active_id == "file-1"
+    assert left.focused_id == several.focused_id
+
+    assert Api.deselect(left, ["file-3"]).selected_ids == MapSet.new()
+    assert Api.deselect(several, []) == several
+  end
+
   test "a host moving the active row takes a one-row selection with it" do
     clicked = five_rows("file-1") |> State.select("file-1")
 
