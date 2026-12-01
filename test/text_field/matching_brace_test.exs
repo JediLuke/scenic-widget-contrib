@@ -29,6 +29,8 @@ defmodule ScenicWidgets.TextField.MatchingBraceTest do
         initial_text: "call(foo)",
         initial_cursor: {1, 5},
         show_matching_brace: true,
+        # The marks belong to the caret: only a focused field draws them (M-257).
+        focused: true,
         font: %{
           name: :ibm_plex_mono,
           size: 16,

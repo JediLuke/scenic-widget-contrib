@@ -528,6 +528,9 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp matching_brace_geometries(%State{show_matching_brace: false}, _padding, _height),
     do: %{}
 
+  # The pair belongs to the caret: a blurred field draws neither (M-257).
+  defp matching_brace_geometries(%State{focused: false}, _padding, _height), do: %{}
+
   defp matching_brace_geometries(state, padding, line_height) do
     case MatchingBrace.find(state.lines, state.cursor) do
       nil ->
@@ -1680,7 +1683,8 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp update_matching_braces_if_changed(graph, old_state, new_state) do
     if old_state.cursor != new_state.cursor or old_state.lines != new_state.lines or
-         old_state.show_matching_brace != new_state.show_matching_brace do
+         old_state.show_matching_brace != new_state.show_matching_brace or
+         old_state.focused != new_state.focused do
       geometries = matching_brace_geometries(new_state, 10, State.line_height(new_state))
 
       Enum.reduce([:matching_brace_current, :matching_brace_partner], graph, fn id, acc ->

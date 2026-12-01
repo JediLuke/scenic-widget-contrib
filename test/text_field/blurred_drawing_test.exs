@@ -46,6 +46,40 @@ defmodule ScenicWidgets.TextField.BlurredDrawingTest do
     Map.get(caret.styles, :hidden, false)
   end
 
+  defp brace_marks_shown(graph) do
+    for id <- [:matching_brace_current, :matching_brace_partner],
+        [mark] = Scenic.Graph.get(graph, id),
+        not Map.get(mark.styles, :hidden, false),
+        do: id
+  end
+
+  describe "matching-brace marks (M-257)" do
+    test "are drawn at the caret while focused and hidden once props blur the field" do
+      state =
+        State.new(%{
+          id: :field,
+          frame: Widgex.Frame.new(%{pin: {0, 0}, size: {400, 200}}),
+          initial_text: "Shed: roof (iron)",
+          mode: :single_line,
+          input_mode: :direct,
+          editable: true,
+          focused: true,
+          show_matching_brace: true,
+          font: %{name: :ibm_plex_mono, size: 16, path: @font_path}
+        })
+
+      focused = %{state | cursor: {1, 18}}
+      graph = Renderer.initial_render(Scenic.Graph.build(), focused)
+      assert brace_marks_shown(graph) != [], "the spex needs the caret beside a brace"
+
+      blurred = %{focused | focused: false, editable: false}
+      graph = Renderer.update_render(graph, focused, blurred)
+      assert brace_marks_shown(graph) == []
+
+      assert brace_marks_shown(Renderer.initial_render(Scenic.Graph.build(), blurred)) == []
+    end
+  end
+
   for mode <- [:single_line, :multi_line] do
     describe "a #{mode} field" do
       test "draws its selection and caret while focused" do
