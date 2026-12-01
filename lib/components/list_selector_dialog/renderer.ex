@@ -101,14 +101,20 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
             fill: theme.item_text,
             font_size: 14)
         |> text(description,
+            id: {:list_selector_item_description, idx},
             translate: {text_x, item_y + 40},
-            fill: theme.item_description,
+            fill: description_fill(theme, idx == state.selected_index),
             font_size: 11)
       else
         g
       end
     end)
   end
+
+  # The selected row's description is drawn on the selection fill, where the
+  # muted grey of the other rows can hardly be read (Merlinex M-246)
+  defp description_fill(theme, true = _selected?), do: theme.item_description_selected
+  defp description_fill(theme, false), do: theme.item_description
 
   # A checkable row's tick box, left of its name; a tick inside when checked
   defp render_tick_box(graph, %State{checkable: false}, _item, _item_y), do: graph

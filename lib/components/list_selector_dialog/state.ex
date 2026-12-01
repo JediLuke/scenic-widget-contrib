@@ -20,6 +20,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     item_selected: {70, 130, 180},
     item_text: :white,
     item_description: {150, 150, 150},
+    # The selected row's description, light enough to read on item_selected
+    item_description_selected: {225, 232, 240},
     button_confirm: {70, 130, 180},
     button_confirm_disabled: {60, 60, 65},
     button_cancel: {100, 100, 100},
