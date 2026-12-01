@@ -433,8 +433,12 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
     if old_state.hovered_dropdown == new_state.hovered_dropdown do
       graph
     else
+      # The old row is found by the menu that was open when it was lit: a
+      # choice closes the menu, and against the new state (`active_menu: nil`)
+      # its id would name a sub-menu row, so the chosen row kept the hover
+      # fill and was drawn lit on every later open (Merlinex M-256, F-188).
       graph
-      |> update_dropdown_item_hover(old_state.hovered_dropdown, false, new_state)
+      |> update_dropdown_item_hover(old_state.hovered_dropdown, false, old_state)
       |> update_dropdown_item_hover(new_state.hovered_dropdown, true, new_state)
     end
   end
