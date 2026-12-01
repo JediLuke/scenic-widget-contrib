@@ -193,6 +193,13 @@ defmodule ScenicWidgets.TextField do
   Initialize the TextField component.
   """
   def init(scene, data, _opts) do
+    # Every field hears every pointer move and wheel turn (request_input),
+    # and the short-lived garbage each one leaves is promoted to the old heap,
+    # which the VM sweeps only after 65,535 minor collections by default: a
+    # host with hundreds of fields held gigabytes of it (Merlinex M-340).
+    # Sweep the old heap every ten minor collections instead.
+    Process.flag(:fullsweep_after, 10)
+
     # Create initial state
     state = State.new(data)
 
