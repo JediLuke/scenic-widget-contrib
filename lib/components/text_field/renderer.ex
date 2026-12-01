@@ -996,8 +996,13 @@ defmodule ScenicWidgets.TextField.Renderer do
     )
   end
 
-  # Render selection highlighting
+  # Render selection highlighting. Only a focused field draws its selection:
+  # a field that has lost the keyboard (a card left edit mode, a search box
+  # clicked away from) keeps the selection in its state, and shows it again
+  # when it is focused, but must not look as if the next key will replace it
+  # (Merlinex M-311).
   defp render_selection(graph, %State{selection: nil}), do: graph
+  defp render_selection(graph, %State{focused: false}), do: graph
 
   defp render_selection(graph, %State{selection: {start_pos, end_pos}} = state) do
     # Normalize selection
@@ -1652,10 +1657,10 @@ defmodule ScenicWidgets.TextField.Renderer do
   # dynamically add/remove primitives from nested groups
   defp update_selection_if_changed(
          graph,
-         %State{selection: old_sel},
-         %State{selection: new_sel} = new_state
+         %State{selection: old_sel, focused: old_focused},
+         %State{selection: new_sel, focused: new_focused} = new_state
        )
-       when old_sel != new_sel do
+       when old_sel != new_sel or (old_focused != new_focused and new_sel != nil) do
     rebuild_content_area(graph, new_state)
   end
 
@@ -1712,12 +1717,17 @@ defmodule ScenicWidgets.TextField.Renderer do
     end
   end
 
+  # Also when focus or blink changes: a blur that arrives with props
+  # (`%{editable: false, focused: false}`) leaves the cursor where it was, and
+  # the caret must still be hidden (Merlinex M-311).
   defp update_cursor_if_changed(
          graph,
-         %State{cursor: old_cursor},
-         %State{cursor: new_cursor} = new_state
+         %State{cursor: old_cursor, focused: old_focused, cursor_visible: old_visible},
+         %State{cursor: new_cursor, focused: new_focused, cursor_visible: new_visible} =
+           new_state
        )
-       when old_cursor != new_cursor do
+       when old_cursor != new_cursor or old_focused != new_focused or
+              old_visible != new_visible do
     x_offset = 10
     line_height = State.line_height(new_state)
     frame_height = new_state.frame.size.height
