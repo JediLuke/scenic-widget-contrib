@@ -986,11 +986,13 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
-  def handle_input({:key, {:key_home, 1, _}}, _context, scene) do
+  # Plain Home/End only: a host may give Ctrl+Home/Ctrl+End to another
+  # pane (Merlinex's story river), and one keystroke should move one thing.
+  def handle_input({:key, {:key_home, 1, []}}, _context, scene) do
     handle_keyboard(scene, &Reducer.handle_key_home/1)
   end
 
-  def handle_input({:key, {:key_end, 1, _}}, _context, scene) do
+  def handle_input({:key, {:key_end, 1, []}}, _context, scene) do
     handle_keyboard(scene, &Reducer.handle_key_end/1)
   end
 
