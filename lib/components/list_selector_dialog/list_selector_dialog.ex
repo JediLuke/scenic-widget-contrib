@@ -225,10 +225,10 @@ defmodule ScenicWidgets.ListSelectorDialog do
     end
   end
 
-  def handle_input({:cursor_scroll, {{_x, y}, _}}, _context, scene) do
+  # The wheel scrolls the list only with the pointer over it (State.wheel/3).
+  def handle_input({:cursor_scroll, {{_dx, dy}, pos}}, _context, scene) do
     state = scene.assigns.state
-    delta = -y * 20
-    new_state = State.scroll(state, delta)
+    new_state = State.wheel(state, pos, dy)
 
     if new_state.scroll_offset != state.scroll_offset do
       {:noreply, update_and_render(scene, new_state)}

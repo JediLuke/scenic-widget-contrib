@@ -249,6 +249,26 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   end
 
   @doc """
+  A wheel turn of `dy` notches with the pointer at window position `pos`:
+  the list scrolls only when the pointer is over it, so a wheel over the
+  window behind the dialog (or the dialog's title and buttons) leaves the
+  list where it is, as the river and the sidebar each scroll only under the
+  pointer (Merlinex F-271).
+  """
+  def wheel(%__MODULE__{} = state, pos, dy) do
+    if in_list?(state, pos), do: scroll(state, -dy * 20), else: state
+  end
+
+  @doc """
+  Whether window position `{x, y}` is over the list's drawn rect.
+  """
+  def in_list?(%__MODULE__{dimensions: dims} = state, {x, y}) do
+    local_x = x - state.dialog_x
+    local_y = y - state.dialog_y
+    local_x >= 20 and local_x < dims.dialog_width - 20 and in_list_area?(state, local_y)
+  end
+
+  @doc """
   Checks if a point is within the list area (in dialog-local coordinates).
   """
   def in_list_area?(%__MODULE__{dimensions: dims}, local_y) do
