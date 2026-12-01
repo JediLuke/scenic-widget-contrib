@@ -73,8 +73,7 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   # Renders list items inside the scissor-clipped group
   defp render_items(graph, %State{} = state) do
     %{items: items, dimensions: dims, theme: theme, scroll_offset: scroll_offset} = state
-    scrollbar_width = dims.scrollbar_width
-    item_w = dims.dialog_width - 40 - 2 * dims.list_padding - scrollbar_width - 5
+    item_w = State.item_width(dims)
 
     items
     |> Enum.with_index()
@@ -168,32 +167,23 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
     end
   end
 
-  # Renders the scrollbar if content overflows
+  # Renders the scrollbar if content overflows (geometry from State.scrollbar/1,
+  # which the press and drag hit-tests share)
   defp render_scrollbar(graph, %State{} = state) do
-    %{items: items, dimensions: dims, theme: theme, scroll_offset: scroll_offset} = state
-    total_content_height = dims.list_padding * 2 + length(items) * dims.item_height
+    %{theme: theme} = state
 
-    if total_content_height > dims.list_height do
-      scrollbar_x = dims.dialog_width - 40 - dims.scrollbar_width + 15
-      scrollbar_track_y = 75 + 5
-      scrollbar_track_height = dims.list_height - 10
+    case State.scrollbar(state) do
+      nil ->
+        graph
 
-      # Calculate thumb size and position
-      visible_ratio = dims.list_height / total_content_height
-      thumb_height = max(20, scrollbar_track_height * visible_ratio)
-      max_scroll = total_content_height - dims.list_height
-      scroll_ratio = if max_scroll > 0, do: scroll_offset / max_scroll, else: 0
-      thumb_y = scrollbar_track_y + (scrollbar_track_height - thumb_height) * scroll_ratio
-
-      graph
-      |> rrect({dims.scrollbar_width, scrollbar_track_height, 3},
-          fill: theme.scrollbar_track,
-          translate: {scrollbar_x, scrollbar_track_y})
-      |> rrect({dims.scrollbar_width, thumb_height, 3},
-          fill: theme.scrollbar_thumb,
-          translate: {scrollbar_x, thumb_y})
-    else
-      graph
+      bar ->
+        graph
+        |> rrect({bar.width, bar.track_h, 3},
+            fill: theme.scrollbar_track,
+            translate: {bar.x, bar.track_y})
+        |> rrect({bar.width, bar.thumb_h, 3},
+            fill: theme.scrollbar_thumb,
+            translate: {bar.x, bar.thumb_y})
     end
   end
 

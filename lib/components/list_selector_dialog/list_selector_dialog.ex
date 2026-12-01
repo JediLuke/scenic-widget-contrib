@@ -184,6 +184,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
         end
         {:noreply, scene}
 
+      # The scrollbar: the thumb is held for a drag, the track pages; it
+      # never ticks the row level with it (Merlinex M-361)
+      State.on_scrollbar?(state, local_x, local_y) ->
+        {:noreply, update_and_render(scene, State.press_scrollbar(state, local_y))}
+
       # Click on the list (its drawn rect: a press beside the dialog level
       # with the list is outside, and ticked a row before Merlinex M-352)
       State.in_list?(state, coords) ->
@@ -204,12 +209,27 @@ defmodule ScenicWidgets.ListSelectorDialog do
     end
   end
 
+  def handle_input({:cursor_button, {:btn_left, 0, _, _}}, _context, %{assigns: %{state: %State{thumb_drag: {_, _}} = state}} = scene) do
+    {:noreply, update_and_render(scene, State.release_thumb(state))}
+  end
+
+  # With the thumb held, the pointer drags it (and the list) wherever it goes
+  def handle_input({:cursor_pos, {_x, y}}, _context, %{assigns: %{state: %State{thumb_drag: {_, _}} = state}} = scene) do
+    new_state = State.drag_thumb(state, y - state.dialog_y)
+
+    if new_state.scroll_offset != state.scroll_offset do
+      {:noreply, update_and_render(scene, new_state)}
+    else
+      {:noreply, scene}
+    end
+  end
+
   def handle_input({:cursor_pos, coords}, _context, scene) do
     state = scene.assigns.state
     {_x, y} = coords
     local_y = y - state.dialog_y
 
-    hover_index = if State.in_list?(state, coords) do
+    hover_index = if State.in_rows?(state, coords) do
       idx = State.index_at_position(state, local_y)
       if idx >= 0 and idx < length(state.items), do: idx, else: nil
     else

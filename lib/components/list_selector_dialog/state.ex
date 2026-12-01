@@ -65,7 +65,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :checkable,
     :checked_key,
     :opened_at,
-    :ignore_outside_press_ms
+    :ignore_outside_press_ms,
+    # {press_y, scroll_offset at the press} while the scrollbar thumb is held
+    :thumb_drag
   ]
 
   @doc """
@@ -267,6 +269,91 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     local_y = y - state.dialog_y
     local_x >= 20 and local_x < dims.dialog_width - 20 and in_list_area?(state, local_y)
   end
+
+  @doc """
+  Whether window position `{x, y}` is over the list's rows: the list's drawn
+  rect less the scrollbar column, which takes its own presses
+  (`on_scrollbar?/3`). Rows are drawn short of it, so a press on the
+  scrollbar never ticks the row level with it (Merlinex M-361).
+  """
+  def in_rows?(%__MODULE__{} = state, {x, y} = pos) do
+    in_list?(state, pos) and not on_scrollbar?(state, x - state.dialog_x, y - state.dialog_y)
+  end
+
+  @doc """
+  The scrollbar's geometry in dialog-local coordinates, or nil when the
+  items fit and none is drawn.
+  """
+  def scrollbar(%__MODULE__{items: items, dimensions: dims, scroll_offset: scroll_offset}) do
+    total = dims.list_padding * 2 + length(items) * dims.item_height
+
+    if total > dims.list_height do
+      track_y = 75 + 5
+      track_h = dims.list_height - 10
+      thumb_h = max(20, track_h * (dims.list_height / total))
+      max_scroll = total - dims.list_height
+
+      %{
+        x: dims.dialog_width - 40 - dims.scrollbar_width + 15,
+        width: dims.scrollbar_width,
+        track_y: track_y,
+        track_h: track_h,
+        thumb_y: track_y + (track_h - thumb_h) * (scroll_offset / max_scroll),
+        thumb_h: thumb_h,
+        max_scroll: max_scroll
+      }
+    end
+  end
+
+  @doc """
+  Whether a dialog-local point is on the scrollbar's column: right of the
+  rows' drawn edge, inside the list's rect, with a scrollbar drawn.
+  """
+  def on_scrollbar?(%__MODULE__{dimensions: dims} = state, local_x, local_y) do
+    rows_right = 20 + dims.list_padding + item_width(dims)
+
+    scrollbar(state) != nil and local_x >= rows_right and local_x < dims.dialog_width - 20 and
+      in_list_area?(state, local_y)
+  end
+
+  @doc """
+  The width of a drawn row (the renderer's, so the hit-test matches it).
+  """
+  def item_width(dims), do: dims.dialog_width - 40 - 2 * dims.list_padding - dims.scrollbar_width - 5
+
+  @doc """
+  A press on the scrollbar column at dialog-local `local_y`: on the thumb it
+  takes hold of it (`drag_thumb/2` moves it); on the track above or below it
+  pages the list one list height that way, as SideNav's track does.
+  """
+  def press_scrollbar(%__MODULE__{dimensions: dims} = state, local_y) do
+    bar = scrollbar(state)
+
+    cond do
+      local_y < bar.thumb_y -> scroll(state, -dims.list_height)
+      local_y >= bar.thumb_y + bar.thumb_h -> scroll(state, dims.list_height)
+      true -> %{state | thumb_drag: {local_y, state.scroll_offset}}
+    end
+  end
+
+  @doc """
+  Moves the held thumb to follow the pointer at dialog-local `local_y`: the
+  list scrolls by the same share of its overflow as the thumb has moved of
+  its free track. A no-op with no thumb held.
+  """
+  def drag_thumb(%__MODULE__{thumb_drag: nil} = state, _local_y), do: state
+
+  def drag_thumb(%__MODULE__{thumb_drag: {press_y, start_offset}} = state, local_y) do
+    bar = scrollbar(state)
+    free = bar.track_h - bar.thumb_h
+    offset = start_offset + round((local_y - press_y) * bar.max_scroll / free)
+    scroll(state, offset - state.scroll_offset)
+  end
+
+  @doc """
+  Lets go of the thumb.
+  """
+  def release_thumb(%__MODULE__{} = state), do: %{state | thumb_drag: nil}
 
   @doc """
   Checks if a point is within the list area (in dialog-local coordinates).
