@@ -137,6 +137,76 @@ defmodule ScenicWidgets.TextField.ReducerTest do
     %{state | cursor: {1, String.length(text) + 1}, focus_time: nil}
   end
 
+  # Merlinex F-303: one undo step per typed character, 100 kept, so Ctrl+Z
+  # took a paragraph back one letter a press and never reached its start.
+  @undo {:key, {:key_z, 1, [:ctrl]}}
+  @redo {:key, {:key_z, 1, [:ctrl, :shift]}}
+
+  describe "direct-mode undo of typing" do
+    test "a word typed is one step; the space after it closes the step" do
+      state = type(%{direct_field("ab") | undo_keys: true}, "cd ef")
+      assert State.get_text(state) == "abcd ef"
+
+      assert {:event, {:text_changed, _, "abcd "}, state} = Reducer.process_input(state, @undo)
+      assert {:event, {:text_changed, _, "ab"}, state} = Reducer.process_input(state, @undo)
+      assert {:noop, _} = Reducer.process_input(state, @undo)
+    end
+
+    test "500 characters typed come back to the start in a few presses" do
+      words = String.duplicate("abcdefghij ", 50)
+      state = type(%{direct_field("") | undo_keys: true}, words)
+      assert State.get_text(state) == words
+
+      state = Enum.reduce(1..50, state, fn _, s -> undo(s) end)
+      assert State.get_text(state) == ""
+    end
+
+    test "a caret move, a delete or a selection starts a new step" do
+      state = type(%{direct_field("") | undo_keys: true}, "abc")
+      {:noop, moved} = Reducer.process_action(state, {:set_cursor, {1, 2}})
+      state = type(moved, "X")
+      assert State.get_text(state) == "aXbc"
+      assert State.get_text(undo(state)) == "abc"
+
+      state = type(%{direct_field("") | undo_keys: true}, "abc")
+      {:event, _, state} = Reducer.process_input(state, {:key, {:key_backspace, 1, []}})
+      state = type(state, "d")
+      assert State.get_text(state) == "abd"
+      assert State.get_text(undo(state)) == "ab"
+      assert State.get_text(undo(undo(state))) == "abc"
+    end
+
+    test "redo after undo gives the whole run back, and typing after undo starts afresh" do
+      state = type(%{direct_field("") | undo_keys: true}, "abc")
+      state = undo(state)
+      assert State.get_text(state) == ""
+      {:event, {:text_changed, _, "abc"}, state} = Reducer.process_input(state, @redo)
+      state = type(undo(state), "xy")
+      assert State.get_text(undo(state)) == ""
+    end
+
+    test "after clear_history the next run is still undoable" do
+      state = type(%{direct_field("") | undo_keys: true}, "abc")
+      {:noop, state} = Reducer.process_action(state, :clear_history)
+      state = type(state, "de")
+      assert State.get_text(undo(state)) == "abc"
+    end
+  end
+
+  defp type(state, text) do
+    text
+    |> String.graphemes()
+    |> Enum.reduce(state, fn char, s ->
+      {:event, {:text_changed, _, _}, s} = Reducer.process_input(s, {:codepoint, {char, []}})
+      s
+    end)
+  end
+
+  defp undo(state) do
+    {:event, {:text_changed, _, _}, state} = Reducer.process_input(state, @undo)
+    state
+  end
+
   test "store-backed undo and redo use canonical bindings" do
     state = %State{focused: true}
 

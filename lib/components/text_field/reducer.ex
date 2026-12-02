@@ -85,11 +85,11 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   defp insert_codepoint(state, char) do
-    # Push undo before making changes
-    state_with_undo = State.push_undo(state)
+    # One undo step per run of typing, not per character (State.push_typing_undo/1)
+    state_with_undo = State.push_typing_undo(state)
     # Delete selection first if any, then insert
     state_after_delete = delete_selection(state_with_undo)
-    new_state = insert_char(state_after_delete, char)
+    new_state = state_after_delete |> insert_char(char) |> State.typed(char)
     {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
   end
 
@@ -697,7 +697,9 @@ defmodule ScenicWidgets.TextField.Reducer do
   # starts, so Ctrl+Z cannot bring back the text of the one before (TodoMe
   # T-75, old B-160). The text, caret and selection stay as they are.
   def process_action(state, :clear_history) do
-    {:noop, %{state | undo_stack: [], redo_stack: []}}
+    # The run of typing ends too, or the next letter would join a step that
+    # is no longer on the stack and could not be undone.
+    {:noop, %{state | undo_stack: [], redo_stack: [], undo_group: nil}}
   end
 
   def process_action(%State{} = state, {:toggle_fold, line}) when is_integer(line) do

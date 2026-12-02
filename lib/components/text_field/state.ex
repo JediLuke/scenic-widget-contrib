@@ -204,6 +204,9 @@ defmodule ScenicWidgets.TextField.State do
     :redo_stack,
     # Maximum undo stack size (default 100)
     :undo_max_size,
+    # `{:typing, cursor}` while a run of typed characters is one undo step
+    # (see push_typing_undo/1), nil otherwise
+    :undo_group,
     :undo_keys
   ]
 
@@ -383,6 +386,7 @@ defmodule ScenicWidgets.TextField.State do
       undo_stack: [],
       redo_stack: [],
       undo_max_size: Map.get(data, :undo_max_size, 100),
+      undo_group: nil,
       # `undo_keys: true` has a direct-mode field answer Ctrl+Z and
       # Ctrl+Shift+Z itself. Off by default: a host that already routes the
       # chord (the search bar sends it to the document; others send the field
@@ -668,7 +672,8 @@ defmodule ScenicWidgets.TextField.State do
             cursor: old.cursor,
             selection: old.selection,
             undo_stack: old.undo_stack,
-            redo_stack: old.redo_stack
+            redo_stack: old.redo_stack,
+            undo_group: old.undo_group
         }
       else
         fresh
@@ -1600,8 +1605,40 @@ defmodule ScenicWidgets.TextField.State do
       ) do
     snapshot = {lines, cursor}
     new_stack = [snapshot | stack] |> Enum.take(max_size)
-    %{state | undo_stack: new_stack, redo_stack: []}
+    %{state | undo_stack: new_stack, redo_stack: [], undo_group: nil}
   end
+
+  @doc """
+  Push an undo snapshot before a typed character, unless the character
+  continues a run of typing: then the run's snapshot already holds the text
+  from before it, and one Ctrl+Z takes the whole run back, as in editors.
+
+  A character continues the run when it lands where the run's last character
+  left the caret, with nothing selected. Anything else starts a new step: a
+  caret move or click (the caret is elsewhere), a selection, a delete, a
+  paste, Enter, an undo or redo (each of those goes through push_undo/1 or
+  clears the run). typed/2 closes the run after a space or tab, so a step is
+  a word and the space after it.
+
+  One snapshot per character kept only the last 100 characters undoable, one
+  press each (Merlinex F-303).
+  """
+  def push_typing_undo(
+        %__MODULE__{undo_group: {:typing, cursor}, cursor: cursor, selection: nil} = state
+      ),
+      do: state
+
+  def push_typing_undo(%__MODULE__{} = state), do: push_undo(state)
+
+  @doc """
+  Record that `char` was just typed at the caret: the run goes on after it,
+  or ends after a space or tab (see push_typing_undo/1).
+  """
+  def typed(%__MODULE__{} = state, char) when char in [" ", "\t", "\n"],
+    do: %{state | undo_group: nil}
+
+  def typed(%__MODULE__{cursor: cursor} = state, _char),
+    do: %{state | undo_group: {:typing, cursor}}
 
   @doc """
   Undo the last change. Returns {:ok, new_state} or {:noop, state} if nothing to undo.
@@ -1624,7 +1661,8 @@ defmodule ScenicWidgets.TextField.State do
       | lines: prev_lines,
         cursor: prev_cursor,
         undo_stack: rest,
-        redo_stack: [redo_snapshot | redo]
+        redo_stack: [redo_snapshot | redo],
+        undo_group: nil
     }
 
     {:ok, ensure_cursor_visible(new_state)}
@@ -1651,7 +1689,8 @@ defmodule ScenicWidgets.TextField.State do
       | lines: next_lines,
         cursor: next_cursor,
         redo_stack: rest,
-        undo_stack: [undo_snapshot | undo]
+        undo_stack: [undo_snapshot | undo],
+        undo_group: nil
     }
 
     {:ok, ensure_cursor_visible(new_state)}
