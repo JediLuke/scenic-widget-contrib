@@ -119,7 +119,10 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       # ring and the active row's accent bar can only be put where they belong
       # by rebuilding, which costs a screenful of rows. Checked before scroll:
       # a Down that auto-scrolls changes both, and the ring has to follow it.
+      # The ring is drawn only while the SideNav holds the keyboard
+      # (Merlinex M-105), so a :focus or :blur also moves it.
       old_state.focused_id != new_state.focused_id ||
+        old_state.focused != new_state.focused ||
           old_state.active_id != new_state.active_id ->
         initial_render(Graph.build(), new_state)
 
@@ -340,7 +343,9 @@ defmodule ScenicWidgets.SideNav.Renderizer do
       theme = state.theme
       is_active = state.active_id == item_id
       is_selected = MapSet.member?(state.selected_ids, item_id)
-      is_focused = state.focused_id == item_id
+      # The ring says where the keys act: none while another field or a
+      # dialog has them (M-105). The row keeps focused_id for when they return.
+      is_focused = state.focused and state.focused_id == item_id
       is_hovered = Map.get(state, :hovered_id) == item_id
       is_drop_target = state.drag_target == item_id
       has_children = Item.has_children?(item)

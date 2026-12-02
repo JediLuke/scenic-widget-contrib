@@ -43,7 +43,7 @@ defmodule ScenicWidgets.SideNav.WindowTest do
   end
 
   test "the focus ring follows Down, also when Down scrolls the list" do
-    old = State.set_focused(state(2_500), "t1")
+    old = %{State.set_focused(state(2_500), "t1") | focused: true}
     graph = Renderizer.initial_render(Graph.build(), old)
 
     new = Enum.reduce(1..40, old, fn _, s -> Reducer.handle_key_down(s) end)

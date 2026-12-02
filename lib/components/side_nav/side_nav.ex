@@ -293,13 +293,11 @@ defmodule ScenicWidgets.SideNav do
   # Component-level focus, granted/revoked by the parent scene — the same
   # :focus/:blur contract TextField uses. Keyboard input is ignored while
   # unfocused (see the {:key, _} gate in handle_input/3).
-  def handle_put(:focus, scene) do
-    {:noreply, assign(scene, state: %{scene.assigns.state | focused: true})}
-  end
+  # The focus ring is drawn only while focused (Merlinex M-105), so either
+  # one redraws.
+  def handle_put(:focus, scene), do: {:noreply, put_focused(scene, true)}
 
-  def handle_put(:blur, scene) do
-    {:noreply, assign(scene, state: %{scene.assigns.state | focused: false})}
-  end
+  def handle_put(:blur, scene), do: {:noreply, put_focused(scene, false)}
 
   def handle_put(:clear_hover, scene) do
     state = scene.assigns.state
@@ -310,6 +308,13 @@ defmodule ScenicWidgets.SideNav do
 
   def handle_put(_value, scene) do
     {:noreply, scene}
+  end
+
+  defp put_focused(scene, focused) do
+    state = scene.assigns.state
+    new_state = %{state | focused: focused}
+    graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+    scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
   end
 
   @doc """
