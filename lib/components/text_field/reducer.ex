@@ -673,7 +673,7 @@ defmodule ScenicWidgets.TextField.Reducer do
     state_with_undo = State.push_undo(state)
     # Delete selection if any, then insert text
     state_after_delete = delete_selection(state_with_undo)
-    new_state = insert_text_at_cursor(state_after_delete, text)
+    new_state = insert_text_at_cursor(state_after_delete, text_for_mode(state.mode, text))
     {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
   end
 
@@ -1944,6 +1944,18 @@ defmodule ScenicWidgets.TextField.Reducer do
         |> Enum.join("\n")
     end
   end
+
+  # A single-line field keeps a paste on its one line: the line breaks a
+  # copied line carries at either end are dropped, and every other line break
+  # or tab becomes a space (a title, a search, a name is one row wherever it
+  # is drawn). A multi-line field takes the paste as it is.
+  defp text_for_mode(:single_line, text) do
+    text
+    |> String.replace(~r/\A[\r\n]+|[\r\n]+\z/, "")
+    |> String.replace(~r/\r\n|\r|\n|\t/, " ")
+  end
+
+  defp text_for_mode(_mode, text), do: text
 
   @doc """
   Insert text at cursor position (used for paste).
