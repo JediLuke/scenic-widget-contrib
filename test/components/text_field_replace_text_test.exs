@@ -56,10 +56,63 @@ defmodule ScenicWidgets.TextField.ReplaceTextTest do
     assert {:noop, _} = Reducer.process_input(cleared, {:key, {:key_c, 1, [:ctrl]}})
   end
 
+  # F-305 (Merlinex M-389): Merlinex's search box clears on Escape. With a
+  # bare put of "" no undo step was recorded, so Ctrl+Z afterwards skipped
+  # the cleared query and redo ended at "": the query was in neither
+  # direction of the history. `{:replace_text, text}` is one step, as
+  # Ctrl+A then Delete is.
+  test "a replace_text action that changes the text is one undo step" do
+    typed = type(built_with(""), "garden")
+    {:event, {:text_changed, :description, ""}, cleared} = Reducer.process_action(typed, {:replace_text, ""})
+
+    {:ok, undone} = State.undo(cleared)
+    assert undone.lines == ["garden"]
+
+    {:ok, redone} = State.redo(undone)
+    assert redone.lines == [""]
+
+    {:ok, before_typing} = State.undo(undone)
+    assert before_typing.lines == [""]
+  end
+
+  test "a replace_text action with the text already there records no step" do
+    typed = type(built_with(""), "garden")
+
+    {:event, {:text_changed, :description, "garden"}, same} = Reducer.process_action(typed, {:replace_text, "garden"})
+    assert same.undo_stack == typed.undo_stack
+  end
+
+  test "typing after a replace_text action starts its own undo step" do
+    {:event, _, put} = Reducer.process_action(type(built_with(""), "garden"), {:replace_text, ""})
+    retyped = type(put, "shed")
+
+    {:ok, undone} = State.undo(retyped)
+    assert undone.lines == [""]
+    {:ok, undone} = State.undo(undone)
+    assert undone.lines == ["garden"]
+  end
+
+  # A bare put stays out of the history: TodoMe's link pick pushes its own
+  # step before its put (QA B-453), and a step here would make two.
+  test "a bare put records no undo step" do
+    typed = type(built_with(""), "garden")
+
+    assert Reducer.replace_text(typed, "").undo_stack == typed.undo_stack
+  end
+
   test "a put that changes the line count drops folds, as an edit does" do
     folded = %{built_with("a\n  b\n  c") | folds: MapSet.new([1])}
 
     assert Reducer.replace_text(folded, "one line").folds == MapSet.new()
+  end
+
+  defp type(state, text) do
+    text
+    |> String.graphemes()
+    |> Enum.reduce(%{state | focused: true, focus_time: nil}, fn char, acc ->
+      {:event, {:text_changed, _, _}, next} = Reducer.process_input(acc, {:codepoint, {char, []}})
+      next
+    end)
   end
 
   defp built_with(text) do

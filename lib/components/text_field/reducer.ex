@@ -709,6 +709,21 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:noop, %{state | undo_stack: [], redo_stack: [], undo_group: nil}}
   end
 
+  # Replace the whole text as one undo step, as Ctrl+A then Delete or a
+  # paste over it would be. A host's bare text put (`put_child(id, text)`)
+  # records no step, and hosts build on that (TodoMe's link pick pushes its
+  # own step first); a host that throws text away on the user's behalf sends
+  # this instead, so Ctrl+Z brings the text back: Merlinex's search box
+  # clears on Escape, and with a bare put Ctrl+Z skipped the cleared query
+  # and redo ended at "" (Merlinex M-389, F-305). A replace with the text
+  # already there is no step. Reports the text, as a bare put does.
+  def process_action(%State{} = state, {:replace_text, text}) when is_bitstring(text) do
+    with_step =
+      if String.split(text, "\n") == state.lines, do: state, else: State.push_undo(state)
+
+    {:event, {:text_changed, state.id, text}, replace_text(with_step, text)}
+  end
+
   def process_action(%State{} = state, {:toggle_fold, line}) when is_integer(line) do
     folds = ScenicWidgets.TextField.Folding.toggle(state.lines, state.folds, line)
 
