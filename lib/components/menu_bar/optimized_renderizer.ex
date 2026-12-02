@@ -18,6 +18,9 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
   defp menu_height(%State{theme: theme}), do: Map.get(theme, :menu_height, 40)
   defp item_width(%State{theme: theme}), do: Map.get(theme, :item_width, 150)
   defp sub_menu_width(%State{theme: theme}), do: Map.get(theme, :sub_menu_width, 150)
+
+  # A disabled item's text: the theme's `:dropdown_text_disabled`, else grey.
+  defp disabled_text(%State{theme: theme}), do: Map.get(theme, :dropdown_text_disabled, {128, 128, 128})
   defp item_height(%State{theme: theme}), do: Map.get(theme, :item_height, 30)
   defp padding(%State{theme: theme}), do: Map.get(theme, :padding, 5)
   defp font(%State{theme: theme}), do: Map.get(theme, :font, :roboto)
@@ -189,6 +192,31 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
       item_y = padding(state) + (index * item_height(state))
       
       case item do
+        {item_id, label, :disabled} when is_binary(item_id) ->
+          # A disabled item (`{id, label, :disabled}`): drawn dim, never lit,
+          # and a press on it chooses nothing (`State`, `Reducer`). Its
+          # background still takes the press, so the click reaches nothing
+          # beneath the open menu.
+          display_label = apply_text_overflow(label, state)
+          text_y = item_y + (item_height(state) / 2) + (font_size(state) / 2.5) |> trunc()
+
+          g
+          |> Primitives.rect(
+            {sub_menu_width(state) - 2 * padding(state), item_height(state)},
+            fill: state.theme.dropdown_bg,
+            translate: {padding(state), item_y},
+            id: {:dropdown_item_bg, menu_id, item_id},
+            input: [:cursor_pos, :cursor_button]
+          )
+          |> Primitives.text(
+            display_label,
+            fill: disabled_text(state),
+            font: font(state),
+            font_size: font_size(state),
+            translate: {padding(state) * 2, text_y},
+            id: {:dropdown_item_text, menu_id, item_id}
+          )
+
         {item_id, label, _action} when is_binary(item_id) ->
           # Regular menu item with action callback (3-tuple format)
           display_label = apply_text_overflow(label, state)
@@ -717,6 +745,31 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
       item_y = padding(state) + (index * item_height(state))
 
       case item do
+        {item_id, label, :disabled} when is_binary(item_id) ->
+          # A disabled item (`{id, label, :disabled}`): drawn dim, never lit,
+          # and a press on it chooses nothing (`State`, `Reducer`). Its
+          # background still takes the press, so the click reaches nothing
+          # beneath the open menu.
+          display_label = apply_text_overflow(label, state)
+          text_y = item_y + (item_height(state) / 2) + (font_size(state) / 2.5) |> trunc()
+
+          g
+          |> Primitives.rect(
+            {sub_menu_width(state) - 2 * padding(state), item_height(state)},
+            fill: state.theme.dropdown_bg,
+            translate: {padding(state), item_y},
+            id: {:sub_dropdown_item_bg, sub_menu_id, item_id},
+            input: [:cursor_pos, :cursor_button]
+          )
+          |> Primitives.text(
+            display_label,
+            fill: disabled_text(state),
+            font: font(state),
+            font_size: font_size(state),
+            translate: {padding(state) * 2, text_y},
+            id: {:sub_dropdown_item_text, sub_menu_id, item_id}
+          )
+
         {item_id, label, _action} when is_binary(item_id) ->
           # Regular sub-menu item with action callback (3-tuple format)
           display_label = apply_text_overflow(label, state)

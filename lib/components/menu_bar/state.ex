@@ -118,6 +118,17 @@ defmodule ScenicWidgets.MenuBar.State do
             action: nil  # No action callback
           }}
 
+        {item_id, _label, :disabled} when is_binary(item_id) ->
+          # A disabled item keeps its row; hover and press pass it by.
+          {item_id, %{
+            x: dropdown_x + padding,
+            y: item_y,
+            width: width - (2 * padding),
+            height: item_height,
+            type: :disabled,
+            action: nil
+          }}
+
         {item_id, _label, action} when is_binary(item_id) and is_function(action, 0) ->
           # Regular menu item with action callback (3-tuple format): {item_id, label, action_fn}
           {item_id, %{
@@ -399,6 +410,7 @@ defmodule ScenicWidgets.MenuBar.State do
          y >= item_y && y <= item_y + item_height do
         # Extract item_id based on item format
         case item do
+          {_item_id, _label, :disabled} -> nil
           {item_id, _label} when is_binary(item_id) -> item_id
           {item_id, _label, _action} when is_binary(item_id) -> item_id
           {:sub_menu, label, _sub_items} -> "submenu_#{String.downcase(String.replace(label, " ", "_"))}"

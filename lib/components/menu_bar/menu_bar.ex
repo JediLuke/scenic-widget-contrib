@@ -149,6 +149,10 @@ defmodule ScenicWidgets.MenuBar do
         {id, label, action} when is_binary(id) and is_binary(label) and is_function(action, 0) ->
           item
 
+        # A disabled item: drawn dim, chooses nothing
+        {id, label, :disabled} when is_binary(id) and is_binary(label) ->
+          item
+
         # Already in 2-tuple format {id, label}
         {id, label} when is_binary(id) and is_binary(label) ->
           item
@@ -610,6 +614,10 @@ defmodule ScenicWidgets.MenuBar do
               register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
                 offset_x + local_x, item_y, item_width, item_height)
 
+            {item_id, item_label, :disabled} when is_binary(item_id) and is_binary(item_label) ->
+              register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
+                offset_x + local_x, item_y, item_width, item_height, false)
+
             {item_id, item_label, _action} when is_binary(item_id) and is_binary(item_label) ->
               register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
                 offset_x + local_x, item_y, item_width, item_height)
@@ -650,7 +658,8 @@ defmodule ScenicWidgets.MenuBar do
     :ets.insert(viewport.semantic_index, {id, {scene_name, id}})
   end
 
-  defp register_menu_item(viewport, scene_name, item_id, item_label, menu_label, x, y, w, h) do
+  # `clickable` is false for a disabled item (`{id, label, :disabled}`).
+  defp register_menu_item(viewport, scene_name, item_id, item_label, menu_label, x, y, w, h, clickable \\ true) do
     # Create semantic ID like "menu_file_new_tidbit"
     semantic_id = String.to_atom("menu_#{menu_label}_#{item_id}")
 
@@ -662,7 +671,7 @@ defmodule ScenicWidgets.MenuBar do
       children: [],
       local_bounds: %{left: x, top: y, width: w, height: h},
       screen_bounds: %{left: x, top: y, width: w, height: h},
-      clickable: true,
+      clickable: clickable,
       focusable: false,
       label: item_label,
       role: :menuitem,

@@ -85,7 +85,8 @@ defmodule ScenicWidgets.MenuBar.Reducer do
 
           :not_in_sub_menu ->
             # Not in sub-menu, check main dropdown
-            case State.point_in_dropdown?(state, coords) do
+            # A disabled item is hovered as the dropdown's padding is: no light.
+            case state |> State.point_in_dropdown?(coords) |> pass_disabled() do
               {true, {item_id, :sub_menu}} ->
                 # Hovering over a sub-menu item in main dropdown
                 # Logger.debug("Hovering over sub-menu trigger: #{inspect(item_id)}")
@@ -232,6 +233,9 @@ defmodule ScenicWidgets.MenuBar.Reducer do
                 # Logger.debug("Clicked on sub-menu: #{inspect(item_id)}")
                 new_state = %{state | active_sub_menus: Map.put(state.active_sub_menus, state.active_menu, item_id)}
                 {:noop, new_state}
+              {true, {_item_id, :disabled}} ->
+                # A disabled item chooses nothing and the menu stays open.
+                {:noop, state}
               {true, {item_id, :item}} ->
                 # Regular menu item clicked
                 # Logger.debug("Clicked on menu item: #{inspect(item_id)}")
@@ -394,4 +398,7 @@ defmodule ScenicWidgets.MenuBar.Reducer do
     |> Enum.into(%{})
     |> Map.delete(sub_menu_id)
   end
+
+  defp pass_disabled({true, {_item_id, :disabled}}), do: {true, nil}
+  defp pass_disabled(hit), do: hit
 end
