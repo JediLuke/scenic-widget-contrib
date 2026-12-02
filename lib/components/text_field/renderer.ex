@@ -1183,26 +1183,10 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   # [{segment_text, source_start_index}] — where in the SOURCE line (0-based
-  # grapheme index) each display segment begins. Word wrap consumes the spaces
-  # at a boundary, so consecutive segments are not simply adjacent.
-  defp segment_source_starts(segments, source_text) do
-    graphemes = String.graphemes(source_text)
-
-    {starts, _consumed, _had_previous} =
-      Enum.reduce(segments, {[], 0, false}, fn segment, {acc, consumed, had_previous?} ->
-        skipped =
-          if had_previous? do
-            graphemes |> Enum.drop(consumed) |> Enum.take_while(&(&1 == " ")) |> length()
-          else
-            0
-          end
-
-        start = consumed + skipped
-        {[{segment, start} | acc], start + String.length(segment), true}
-      end)
-
-    Enum.reverse(starts)
-  end
+  # grapheme index) each display segment begins (`Wrapping.segment_starts/2`:
+  # a word-wrap break consumes its spaces, a hard split of an indent does not).
+  defp segment_source_starts(segments, source_text),
+    do: Enum.zip(segments, Wrapping.segment_starts(segments, source_text))
 
   # {segment_index, x_pixels} for a 1-based source column: the last segment
   # starting at or before it (the first segment always starts at 0).
@@ -2084,14 +2068,14 @@ defmodule ScenicWidgets.TextField.Renderer do
     source_line = display_to_source_line(state, row)
     first_row = first_display_row(mapping, source_line) || row
 
-    # A count, not a range. On the very first row this used to be the range
-    # 0..-1//1, and a negative last index counts from the END: every row of
-    # the document was "before" row 1, and a click anywhere on line 1 landed
-    # the cursor at the end of the line.
-    segments_before = Enum.slice(display_lines, first_row - 1, max(row - first_row, 0))
+    # The rows of this source line up to and including the clicked one. A
+    # count, not a range: on the very first row a range used to be 0..-1//1,
+    # and a negative last index counts from the END, so a click anywhere on
+    # line 1 landed the cursor at the end of the line.
+    segments = Enum.slice(display_lines, first_row - 1, max(row - first_row, 0) + 1)
 
     source_text = Enum.at(state.lines, source_line - 1, "")
-    source_start = source_offset_after(segments_before, source_text)
+    source_start = segments |> Wrapping.segment_starts(source_text) |> List.last()
 
     source_col =
       (source_start + display_col)
@@ -2117,29 +2101,6 @@ defmodule ScenicWidgets.TextField.Renderer do
     {display_lines, _mapping} = projection(state)
     Enum.at(display_lines, display_row - 1, "")
   end
-
-  # Where a display row starts in its source line, counted in graphemes.
-  #
-  # Word wrap swallows the whitespace at each boundary, so it is not simply the
-  # sum of the preceding segment lengths — every boundary crossed, INCLUDING
-  # the one into the row being asked about, eats its own run of spaces. The
-  # same accounting find_cursor_in_wrapped_lines/6 does going the other way;
-  # dropping the last adjustment puts the cursor one character out per wrap.
-  defp source_offset_after(segments_before, source_text) do
-    source = String.graphemes(source_text)
-
-    consumed =
-      Enum.reduce(segments_before, 0, fn segment, consumed ->
-        consumed + swallowed_spaces(source, consumed, consumed > 0) + String.length(segment)
-      end)
-
-    consumed + swallowed_spaces(source, consumed, segments_before != [])
-  end
-
-  defp swallowed_spaces(_source, _offset, false), do: 0
-
-  defp swallowed_spaces(source, offset, true),
-    do: source |> Enum.drop(offset) |> Enum.take_while(&(&1 == " ")) |> length()
 
   @doc "Map a display row to its source line, accounting for folds and wrapping."
   def display_to_source_line(%State{} = state, display_line) do
@@ -2175,70 +2136,32 @@ defmodule ScenicWidgets.TextField.Renderer do
     leading <> String.duplicate(" ", tab_width)
   end
 
-  # Find which wrapped line segment contains the cursor and what column within it
-  # Note: Word wrap consumes spaces at wrap boundaries, so we need to track that
+  # Find which wrapped line segment contains the cursor and what column within
+  # it. Where each segment starts in the source is `Wrapping.segment_starts/2`
+  # (the same rule the click and the selection use going the other way).
   defp find_cursor_in_wrapped_lines(wrapped_lines, source_col, source_text) do
-    # Walk through wrapped lines, tracking cumulative SOURCE character position
-    # When word wrapping, a space is consumed between wrapped lines
-    find_cursor_in_wrapped_lines(
-      wrapped_lines,
-      source_col,
-      String.graphemes(source_text),
-      1,
-      0,
-      false
-    )
+    wrapped_lines
+    |> Enum.zip(Wrapping.segment_starts(wrapped_lines, source_text))
+    |> find_cursor_in_segments(source_col, 1, 0)
   end
 
-  defp find_cursor_in_wrapped_lines([], source_col, _source, line_num, chars_consumed, _) do
+  defp find_cursor_in_segments([], source_col, line_num, chars_consumed) do
     # Cursor is past all content - place at end of last line
     {max(1, line_num - 1), max(1, source_col - chars_consumed)}
   end
 
-  defp find_cursor_in_wrapped_lines(
-         [line | rest],
-         source_col,
-         source,
-         line_num,
-         chars_consumed,
-         had_previous_line
-       ) do
-    line_length = String.length(line)
-
-    # Account for the space that was consumed at wrap boundary
-    # (when transitioning from a previous line to this one via word wrap)
-    space_adjustment =
-      if had_previous_line do
-        source
-        |> Enum.drop(chars_consumed)
-        |> Enum.take_while(&(&1 == " "))
-        |> length()
-      else
-        0
-      end
-
+  defp find_cursor_in_segments([{line, source_start} | rest], source_col, line_num, _consumed) do
     # Total source characters consumed after this wrapped line
-    source_chars_after = chars_consumed + space_adjustment + line_length
-
-    # Source position where this display line starts
-    source_start = chars_consumed + space_adjustment
+    source_chars_after = source_start + String.length(line)
 
     cond do
       # Cursor is within this line
       source_col >= source_start + 1 and source_col <= source_chars_after + 1 ->
-        display_col = source_col - source_start
-        {line_num, display_col}
+        {line_num, source_col - source_start}
 
       # Cursor is after this line - continue to next
       source_col > source_chars_after ->
-        find_cursor_in_wrapped_lines(
-          rest,
-          source_col,
-          source,
-          line_num + 1,
-          source_chars_after,
-          true
-        )
+        find_cursor_in_segments(rest, source_col, line_num + 1, source_chars_after)
 
       # Cursor is before this line (shouldn't happen normally)
       true ->

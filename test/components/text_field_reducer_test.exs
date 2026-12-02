@@ -31,6 +31,36 @@ defmodule ScenicWidgets.TextField.ReducerTest do
     assert col in 2..5, "x=30 is inside 'Hello', got column #{col}"
   end
 
+  # An indent wider than the row hard-splits, and the second row draws the
+  # indent's leftover spaces before the text (contrib 0ecae12). The caret and
+  # a click used to assume those spaces were consumed by the break, so the
+  # caret drew that many columns left of the text and a click in the spaces
+  # went to the line's end (Merlinex M-426, F-339).
+  test "an indent wider than a row: the caret and a click agree with what is drawn" do
+    indent = String.duplicate(" ", 60)
+    state = store_backed_field(indent <> "zZ")
+    alias ScenicWidgets.TextField.Renderer
+
+    second = Renderer.display_row_text(state, 2)
+    assert String.ends_with?(second, "zZ")
+    leftover = String.length(second) - 2
+    assert leftover > 0, "the second row should draw spaces: #{inspect(second)}"
+
+    # the caret after "zZ" (source column 63) is drawn after "zZ" on row 2
+    assert {2, col} = Renderer.source_to_display_cursor(state, {1, 63})
+    assert col == leftover + 3
+
+    # a click in the drawn spaces of row 2 lands in the indent, not at the end
+    assert {1, 61} = Renderer.display_to_source_cursor(state, {2, leftover + 1})
+    assert {1, 62} = Renderer.display_to_source_cursor(state, {2, leftover + 2})
+
+    # and every column of the line goes there and back
+    for source_col <- 1..63 do
+      display = Renderer.source_to_display_cursor(state, {1, source_col})
+      assert {1, ^source_col} = Renderer.display_to_source_cursor(state, display)
+    end
+  end
+
   # Double-click selects the word, cursor at the word's START: the range is
   # sent end-first because the store puts its cursor at the second position.
   test "store-backed double-click selects the word with the cursor at its start" do

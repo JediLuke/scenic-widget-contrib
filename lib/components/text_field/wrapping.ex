@@ -37,6 +37,37 @@ defmodule ScenicWidgets.TextField.Wrapping do
     end
   end
 
+  @doc """
+  Where each segment of a wrapped line starts in the source line: 0-based
+  grapheme indexes, one per segment.
+
+  A word-wrap break consumes the run of spaces at the break, so a later
+  segment that starts with a word starts past those spaces. A segment that
+  itself starts with a space draws its spaces: it is a hard split of an
+  indent wider than the line (or a character-mode split), and nothing was
+  consumed before it.
+  """
+  @spec segment_starts([String.t()], String.t()) :: [non_neg_integer()]
+  def segment_starts([], _source_text), do: []
+
+  def segment_starts([first | rest], source_text) when is_binary(source_text) do
+    source = String.graphemes(source_text)
+
+    {starts, _end} =
+      Enum.reduce(rest, {[0], String.length(first)}, fn segment, {starts, consumed} ->
+        start = consumed + consumed_at_break(source, consumed, segment)
+        {[start | starts], start + String.length(segment)}
+      end)
+
+    Enum.reverse(starts)
+  end
+
+  defp consumed_at_break(source, consumed, segment) do
+    if String.starts_with?(segment, " "),
+      do: 0,
+      else: source |> Enum.drop(consumed) |> Enum.take_while(&(&1 == " ")) |> length()
+  end
+
   @spec character(String.t(), number(), measure()) :: [String.t()]
   def character(line, max_width, measure) when is_binary(line) and is_function(measure, 1) do
     cond do
