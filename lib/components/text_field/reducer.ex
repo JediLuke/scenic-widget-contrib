@@ -216,21 +216,27 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # Arrow keys with Shift - text selection
   # key_state > 0 matches both press (1) and repeat (2) for key-hold functionality
+  # With Ctrl a word at a time, on the boundaries Ctrl+Backspace uses, as the
+  # store-backed path's {:move_cursor, :prev_word} does (Merlinex M-23).
   def process_input(%State{focused: true} = state, {:key, {:key_left, key_state, mods}})
       when key_state > 0 do
+    direction = if :ctrl in mods, do: :prev_word, else: :left
+
     if :shift in mods do
-      {:noop, move_cursor_with_selection(state, :left)}
+      {:noop, move_cursor_with_selection(state, direction)}
     else
-      {:noop, move_cursor(state, :left) |> clear_selection()}
+      {:noop, move_cursor(state, direction) |> clear_selection()}
     end
   end
 
   def process_input(%State{focused: true} = state, {:key, {:key_right, key_state, mods}})
       when key_state > 0 do
+    direction = if :ctrl in mods, do: :next_word, else: :right
+
     if :shift in mods do
-      {:noop, move_cursor_with_selection(state, :right)}
+      {:noop, move_cursor_with_selection(state, direction)}
     else
-      {:noop, move_cursor(state, :right) |> clear_selection()}
+      {:noop, move_cursor(state, direction) |> clear_selection()}
     end
   end
 
@@ -265,6 +271,20 @@ defmodule ScenicWidgets.TextField.Reducer do
   def process_input(%State{focused: true} = state, {:key, {:key_end, key_state, [:shift]}})
       when key_state > 0 do
     {:noop, move_cursor_with_selection(state, :line_end)}
+  end
+
+  # Ctrl+Home / Ctrl+End go to the start / end of the whole text (Shift
+  # selects to there). Without these they matched no clause: the plain ones
+  # below take an unmodified key only (Merlinex M-23, F-005).
+  def process_input(%State{focused: true} = state, {:key, {key, key_state, mods}})
+      when key in [:key_home, :key_end] and key_state > 0 and mods in [[:ctrl], [:ctrl, :shift], [:shift, :ctrl]] do
+    direction = if key == :key_home, do: :doc_start, else: :doc_end
+
+    if :shift in mods do
+      {:noop, move_cursor_with_selection(state, direction)}
+    else
+      {:noop, move_cursor(state, direction) |> clear_selection()}
+    end
   end
 
   # Home/End keys
@@ -1662,6 +1682,34 @@ defmodule ScenicWidgets.TextField.Reducer do
     do: state.folds == nil or MapSet.size(state.folds) == 0
 
   defp display_equals_source?(_state), do: false
+
+  defp move_cursor(%State{cursor: {line, 1}, lines: lines} = state, :prev_word) when line > 1 do
+    State.ensure_cursor_visible(%{state | cursor: {line - 1, String.length(Enum.at(lines, line - 2)) + 1}})
+  end
+
+  defp move_cursor(%State{cursor: {line, col}, lines: lines} = state, :prev_word) do
+    graphemes = lines |> Enum.at(line - 1) |> String.graphemes()
+    State.ensure_cursor_visible(%{state | cursor: {line, word_start(graphemes, col - 1) + 1}})
+  end
+
+  defp move_cursor(%State{cursor: {line, col}, lines: lines} = state, :next_word) do
+    graphemes = lines |> Enum.at(line - 1) |> String.graphemes()
+
+    cursor =
+      if col > length(graphemes) and line < length(lines),
+        do: {line + 1, 1},
+        else: {line, word_end(graphemes, col - 1) + 1}
+
+    State.ensure_cursor_visible(%{state | cursor: cursor})
+  end
+
+  defp move_cursor(%State{} = state, :doc_start) do
+    State.ensure_cursor_visible(%{state | cursor: {1, 1}})
+  end
+
+  defp move_cursor(%State{lines: lines} = state, :doc_end) do
+    State.ensure_cursor_visible(%{state | cursor: {length(lines), String.length(List.last(lines)) + 1}})
+  end
 
   defp move_cursor(%State{cursor: {line, _col}} = state, :line_start) do
     new_state = %{state | cursor: {line, 1}}
