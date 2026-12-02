@@ -669,12 +669,22 @@ defmodule ScenicWidgets.TextField.Reducer do
   Phase 3 implementation.
   """
   def process_action(state, {:insert_text, text}) do
-    # Push undo before making changes
-    state_with_undo = State.push_undo(state)
-    # Delete selection if any, then insert text
-    state_after_delete = delete_selection(state_with_undo)
-    new_state = insert_text_at_cursor(state_after_delete, text_for_mode(state.mode, text))
-    {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
+    case {text_for_mode(state.mode, text), state.selection} do
+      # Nothing to insert and no selection to replace (a paste of only line
+      # breaks into a single-line field, or of ""): nothing changes, and no
+      # undo step is pushed, so the next Ctrl+Z takes back the edit before
+      # (Merlinex M-439, F-351).
+      {"", nil} ->
+        {:noop, state}
+
+      {insert, _selection} ->
+        # Push undo before making changes
+        state_with_undo = State.push_undo(state)
+        # Delete selection if any, then insert text
+        state_after_delete = delete_selection(state_with_undo)
+        new_state = insert_text_at_cursor(state_after_delete, insert)
+        {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
+    end
   end
 
   # Undo action (from menu)

@@ -693,11 +693,15 @@ defmodule ScenicWidgets.TextField do
       {:event, {:clipboard_paste_requested, _id}, new_state} ->
         case clipboard_paste() do
           {:ok, clipboard_text} ->
-            {:event, event_data, final_state} =
-              Reducer.process_action(new_state, {:insert_text, clipboard_text})
+            # A paste that inserts nothing changes nothing (Merlinex M-439).
+            case Reducer.process_action(new_state, {:insert_text, clipboard_text}) do
+              {:noop, final_state} ->
+                update_scene(scene, state, final_state)
 
-            send_parent_event(scene, event_data)
-            update_scene(scene, state, final_state)
+              {:event, event_data, final_state} ->
+                send_parent_event(scene, event_data)
+                update_scene(scene, state, final_state)
+            end
 
           {:error, reason} ->
             clipboard_error(scene, :paste, reason)

@@ -61,4 +61,20 @@ defmodule ScenicWidgets.TextField.SingleLinePasteTest do
     assert text == "First line\nSecond line"
     assert state.lines == ["First line", "Second line"]
   end
+  test "a paste of only line breaks changes nothing and pushes no undo step (M-439)" do
+    {_text, state} = paste(field("Alpha", :single_line), " one\ntwo ")
+    assert State.get_text(state) == "Alpha one two "
+
+    assert {:noop, ^state} = Reducer.process_action(state, {:insert_text, "\n\n"})
+
+    {:ok, undone} = State.undo(state)
+    assert State.get_text(undone) == "Alpha"
+  end
+
+  test "a paste of only line breaks over a selection still deletes the selection" do
+    state = %{field("Alpha", :single_line) | selection: {{1, 1}, {1, 6}}, cursor: {1, 6}}
+    {text, _state} = paste(state, "\r\n")
+
+    assert text == ""
+  end
 end
