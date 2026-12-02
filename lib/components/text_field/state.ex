@@ -204,8 +204,9 @@ defmodule ScenicWidgets.TextField.State do
     :redo_stack,
     # Maximum undo stack size (default 100)
     :undo_max_size,
-    # `{:typing, cursor}` while a run of typed characters is one undo step
-    # (see push_typing_undo/1), nil otherwise
+    # `{:typing | :backspace | :delete, cursor}` while a run of typed
+    # characters, Backspaces or Deletes is one undo step (see
+    # push_run_undo/2), nil otherwise
     :undo_group,
     :undo_keys
   ]
@@ -1623,12 +1624,33 @@ defmodule ScenicWidgets.TextField.State do
   One snapshot per character kept only the last 100 characters undoable, one
   press each (Merlinex F-303).
   """
-  def push_typing_undo(
-        %__MODULE__{undo_group: {:typing, cursor}, cursor: cursor, selection: nil} = state
+  def push_typing_undo(%__MODULE__{} = state), do: push_run_undo(state, :typing)
+
+  @doc """
+  Push an undo snapshot before an edit of `kind` (`:typing`, `:backspace` or
+  `:delete`), unless the edit continues a run of the same kind: it happens
+  where the run's last edit left the caret, with nothing selected. Then the
+  run's snapshot already holds the text from before it, and one Ctrl+Z takes
+  the whole run back. Any other edit, a caret move, an undo or a redo ends
+  the run. The edit records itself with ran/2 (typing with typed/2).
+
+  A held Backspace once took 100 steps for 100 characters, and pushed the
+  typing before it out of the history (Merlinex F-323).
+  """
+  def push_run_undo(
+        %__MODULE__{undo_group: {kind, cursor}, cursor: cursor, selection: nil} = state,
+        kind
       ),
       do: state
 
-  def push_typing_undo(%__MODULE__{} = state), do: push_undo(state)
+  def push_run_undo(%__MODULE__{} = state, _kind), do: push_undo(state)
+
+  @doc """
+  Record that a `:backspace` or `:delete` edit just happened: the next one of
+  the same kind at the caret joins its undo step (see push_run_undo/2).
+  """
+  def ran(%__MODULE__{cursor: cursor} = state, kind) when kind in [:backspace, :delete],
+    do: %{state | undo_group: {kind, cursor}}
 
   @doc """
   Record that `char` was just typed at the caret: the run goes on after it,

@@ -193,6 +193,83 @@ defmodule ScenicWidgets.TextField.ReducerTest do
     end
   end
 
+  # Merlinex F-323: one undo step per Backspace, so a held Backspace over
+  # more than 100 characters could not be undone back to where it began, and
+  # pushed the typing before it out of the history.
+  @backspace {:key, {:key_backspace, 1, []}}
+  @delete {:key, {:key_delete, 1, []}}
+
+  describe "direct-mode undo of deleting" do
+    test "a run of Backspaces is one step, and the typing before it is still there" do
+      words = String.duplicate("abcdefghij ", 12)
+      state = type(%{direct_field("") | undo_keys: true}, words)
+      state = press(state, @backspace, 132)
+      assert State.get_text(state) == ""
+
+      state = undo(state)
+      assert State.get_text(state) == words
+      assert State.get_text(undo(state)) == String.duplicate("abcdefghij ", 11)
+    end
+
+    test "a run of Deletes is one step" do
+      state = %{direct_field("abcdef") | undo_keys: true, cursor: {1, 2}}
+      state = press(state, @delete, 3)
+      assert State.get_text(state) == "aef"
+      assert State.get_text(undo(state)) == "abcdef"
+    end
+
+    test "a held Backspace (repeat presses) joins the run too" do
+      state = %{direct_field("abcdef") | undo_keys: true}
+      state = press(state, @backspace, 1)
+      state = press(state, {:key, {:key_backspace, 2, []}}, 3)
+      assert State.get_text(state) == "ab"
+      assert State.get_text(undo(state)) == "abcdef"
+    end
+
+    test "a caret move, typing, a Delete or Ctrl+Backspace ends a run of Backspaces" do
+      state = %{direct_field("abcdef") | undo_keys: true}
+      state = press(state, @backspace, 2)
+      {:noop, moved} = Reducer.process_action(state, {:set_cursor, {1, 2}})
+      state = press(moved, @backspace, 1)
+      assert State.get_text(state) == "bcd"
+      assert State.get_text(undo(state)) == "abcd"
+      assert State.get_text(undo(undo(state))) == "abcdef"
+
+      state = %{direct_field("abcdef") | undo_keys: true}
+      state = state |> press(@backspace, 2) |> type("X") |> press(@backspace, 1)
+      assert State.get_text(state) == "abcd"
+      assert State.get_text(undo(state)) == "abcdX"
+      assert State.get_text(undo(undo(state))) == "abcd"
+      assert State.get_text(undo(undo(undo(state)))) == "abcdef"
+
+      state = %{direct_field("abcdef") | undo_keys: true, cursor: {1, 4}}
+      state = state |> press(@backspace, 1) |> press(@delete, 1) |> press(@backspace, 1)
+      assert State.get_text(state) == "aef"
+      assert State.get_text(undo(state)) == "abef"
+      assert State.get_text(undo(undo(state))) == "abdef"
+      assert State.get_text(undo(undo(undo(state)))) == "abcdef"
+
+      state = %{direct_field("ab cd") | undo_keys: true}
+      state = state |> press(@backspace, 1) |> press({:key, {:key_backspace, 1, [:ctrl]}}, 1)
+      assert State.get_text(state) == "ab "
+      assert State.get_text(undo(state)) == "ab c"
+      assert State.get_text(undo(undo(state))) == "ab cd"
+    end
+
+    test "redo after undoing a run gives the whole run back" do
+      state = %{direct_field("abcdef") | undo_keys: true}
+      state = state |> press(@backspace, 4) |> undo()
+      assert {:event, {:text_changed, _, "ab"}, _} = Reducer.process_input(state, @redo)
+    end
+  end
+
+  defp press(state, key, n) do
+    Enum.reduce(1..n, state, fn _, s ->
+      {:event, {:text_changed, _, _}, s} = Reducer.process_input(s, key)
+      s
+    end)
+  end
+
   defp type(state, text) do
     text
     |> String.graphemes()

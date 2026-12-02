@@ -178,14 +178,18 @@ defmodule ScenicWidgets.TextField.Reducer do
   # embedded in another component (the search pane's, say) runs through this
   # one. Wired into only half of them, the shortcut works in the document and
   # quietly does nothing in every dialog and pane.
+  # A run of plain Backspaces is one undo step (State.push_run_undo/2); a
+  # Ctrl+Backspace is a step of its own.
   def process_input(%State{focused: true} = state, {:key, {:key_backspace, key_state, mods}})
       when key_state > 0 do
-    state_with_undo = State.push_undo(state)
-
     new_state =
       if :ctrl in mods,
-        do: delete_word_before_cursor(state_with_undo),
-        else: delete_before_cursor(state_with_undo)
+        do: state |> State.push_undo() |> delete_word_before_cursor(),
+        else:
+          state
+          |> State.push_run_undo(:backspace)
+          |> delete_before_cursor()
+          |> State.ran(:backspace)
 
     {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
   end
@@ -202,14 +206,17 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
   end
 
+  # A run of plain Deletes is one undo step, as Backspaces are.
   def process_input(%State{focused: true} = state, {:key, {:key_delete, key_state, mods}})
       when key_state > 0 do
-    state_with_undo = State.push_undo(state)
-
     new_state =
       if :ctrl in mods,
-        do: delete_word_at_cursor(state_with_undo),
-        else: delete_at_cursor(state_with_undo)
+        do: state |> State.push_undo() |> delete_word_at_cursor(),
+        else:
+          state
+          |> State.push_run_undo(:delete)
+          |> delete_at_cursor()
+          |> State.ran(:delete)
 
     {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
   end
