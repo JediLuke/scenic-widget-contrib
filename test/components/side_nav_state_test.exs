@@ -310,6 +310,34 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert kept.selected_ids == MapSet.new(["file-2", "file-3"])
   end
 
+  test "a host making a row's group active leaves the selection on the row (Merlinex M-261)" do
+    rows = for n <- 1..3, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
+
+    tree = [
+      %Item{id: "dir", title: "dir", type: :group, children: rows},
+      %Item{id: "top", title: "top", type: :page}
+    ]
+
+    frame = Frame.new(pin: {0, 0}, size: {200, 400})
+    state = State.new(%{frame: frame, tree: tree, active_id: "top"})
+
+    # The user clicks file-2 while "top" is active; the host then makes
+    # file-2's group current, by its props and by a put.
+    clicked = State.select(state, "file-2")
+    rerendered = Api.take_update(clicked, %{frame: frame, tree: tree, active_id: "dir"})
+    assert rerendered.active_id == "dir"
+    assert rerendered.selected_ids == MapSet.new(["file-2"])
+
+    put = Api.set_active(clicked, "dir")
+    assert put.active_id == "dir"
+    assert put.selected_ids == MapSet.new(["file-2"])
+    assert put.focused_id == "file-2"
+
+    # A row outside the new active row still gives the selection up.
+    top = Api.set_active(put, "top")
+    assert top.selected_ids == MapSet.new(["top"])
+  end
+
   test "a host's re-render moving the active row leaves the keyboard focus where it was" do
     tree =
       for index <- 1..5 do

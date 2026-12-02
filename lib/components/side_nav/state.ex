@@ -486,26 +486,36 @@ defmodule ScenicWidgets.SideNav.State do
   row clicked before keeps no selection fill beside the new active row. With
   `move_focus?` the keyboard focus comes too when it was on that row (the
   host's explicit put); without it the focus stays (a re-render's props). A
-  selection of several rows is the user's operation set and stays.
+  selection of several rows is the user's operation set and stays, and so
+  does a row inside the new active row: the host made the group of the row
+  the user just chose current, and that row is the more exact of the two.
   """
   def selection_follows_active(%__MODULE__{active_id: nil} = state, _move_focus?), do: state
 
   def selection_follows_active(%__MODULE__{active_id: item_id} = state, move_focus?) do
     case MapSet.to_list(state.selected_ids) do
       [was] ->
-        focused_id =
-          if move_focus? and state.focused_id == was, do: item_id, else: state.focused_id
+        ancestors = find_ancestors(state.tree, was, [])
 
-        %{
-          state
-          | selected_ids: MapSet.new([item_id]),
-            selection_anchor: item_id,
-            focused_id: focused_id
-        }
+        if is_list(ancestors) and item_id in ancestors,
+          do: state,
+          else: follow_active(state, was, item_id, move_focus?)
 
       _ ->
         state
     end
+  end
+
+  defp follow_active(state, was, item_id, move_focus?) do
+    focused_id =
+      if move_focus? and state.focused_id == was, do: item_id, else: state.focused_id
+
+    %{
+      state
+      | selected_ids: MapSet.new([item_id]),
+        selection_anchor: item_id,
+        focused_id: focused_id
+    }
   end
 
   @doc """
