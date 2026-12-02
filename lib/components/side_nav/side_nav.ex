@@ -968,12 +968,16 @@ defmodule ScenicWidgets.SideNav do
     handle_keyboard(scene, &Reducer.handle_key_up/1)
   end
 
-  def handle_input({:key, {:key_left, 1, _}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_left/1)
-  end
-
-  def handle_input({:key, {:key_right, 1, _}}, _context, scene) do
-    handle_keyboard(scene, &Reducer.handle_key_right/1)
+  # Plain Left/Right only, as Home/End below: a host may bind Alt+Left
+  # (Merlinex's story river goes back), and one keystroke should move one
+  # thing, not also fold a group or move the outline to its parent.
+  def handle_input({:key, {key, 1, mods}}, _context, scene)
+      when key in [:key_left, :key_right] do
+    case {key, plain_key?(mods)} do
+      {:key_left, true} -> handle_keyboard(scene, &Reducer.handle_key_left/1)
+      {:key_right, true} -> handle_keyboard(scene, &Reducer.handle_key_right/1)
+      {_key, false} -> {:noreply, scene}
+    end
   end
 
   def handle_input({:key, {:key_enter, 1, _}}, _context, scene) do
