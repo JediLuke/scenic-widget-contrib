@@ -48,10 +48,11 @@ defmodule ScenicWidgets.TextField.DirectUndoTest do
   defp key(state, key, mods), do: Reducer.process_input(state, {:key, {key, 1, mods}})
 
   test "Ctrl+Z undoes the last edit and reports the text" do
-    state = field("") |> type("ab")
+    # A run of typing is one step: a word and the space after it (F-303).
+    state = field("") |> type("ab cd")
 
-    assert {:event, {:text_changed, :field, "a"}, state} = key(state, :key_z, [:ctrl])
-    assert State.get_text(state) == "a"
+    assert {:event, {:text_changed, :field, "ab "}, state} = key(state, :key_z, [:ctrl])
+    assert State.get_text(state) == "ab "
   end
 
   test "a double-click word replaced by one key comes back with Ctrl+Z" do
@@ -97,7 +98,7 @@ defmodule ScenicWidgets.TextField.DirectUndoTest do
 
     assert {:noop, state} = Reducer.process_action(state, :clear_history)
     assert state.undo_stack == [] and state.redo_stack == []
-    assert State.get_text(state) == "old draf"
+    assert State.get_text(state) == "old "
 
     assert {:noop, _} = key(state, :key_z, [:ctrl])
     assert {:noop, _} = key(state, :key_z, [:ctrl, :shift])
