@@ -4,7 +4,9 @@ defmodule ScenicWidgets.TextField.Wrapping do
 
   Word mode prefers whitespace boundaries. A single token wider than the
   viewport falls back to grapheme wrapping, which prevents long identifiers
-  and URLs from escaping the editor pane.
+  and URLs from escaping the editor pane. A line's leading spaces stay on its
+  first segment, so an indent survives wrapping and the first segment starts
+  at the line's first column (the renderer maps the caret that way).
   """
 
   @type measure :: (String.t() -> number())
@@ -19,9 +21,18 @@ defmodule ScenicWidgets.TextField.Wrapping do
         [line]
 
       true ->
-        line
-        |> String.split(" ")
-        |> Enum.reduce({[], ""}, &place_word(&1, &2, max_width, measure))
+        # The indent rides on the first word, so it stays on the first
+        # segment (an indented word too long for a line splits hard with
+        # its indent) instead of being folded away as empty words.
+        rest = String.trim_leading(line, " ")
+        indent = binary_part(line, 0, byte_size(line) - byte_size(rest))
+        [first | words] = String.split(rest, " ")
+
+        words
+        |> Enum.reduce(
+          place_word(indent <> first, {[], ""}, max_width, measure),
+          &place_word(&1, &2, max_width, measure)
+        )
         |> finish()
     end
   end
