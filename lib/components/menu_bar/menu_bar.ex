@@ -542,6 +542,30 @@ defmodule ScenicWidgets.MenuBar do
     end
   end
 
+  # Down/Up, Right/Left and Enter while a menu is open (Merlinex M-461,
+  # F-368; `Reducer.handle_key/2`). A held arrow repeats (press 2). The bar
+  # holds the keys only while a menu is open, so with none open these never
+  # arrive here.
+  def handle_input({:key, {key, press, _mods}}, _context, scene)
+      when key in [:key_down, :key_up, :key_right, :key_left, :key_enter] and press in [1, 2] do
+    state = scene.assigns.state
+    old_active_menu = state.active_menu
+
+    case Reducer.handle_key(state, key) do
+      {:menu_item_clicked, item_id, new_state} ->
+        :ok = release_input(scene)
+        send_parent_event(scene, {:menu_item_clicked, item_id})
+        notify_open_close(scene, old_active_menu, new_state.active_menu)
+        {:noreply, put_state(scene, state, new_state)}
+
+      {:noop, ^state} ->
+        {:noreply, scene}
+
+      {:noop, new_state} ->
+        {:noreply, put_state(scene, state, new_state)}
+    end
+  end
+
   # The pointer left a header for something that is not the bar (the host's
   # content, outside the window): clear its highlight (Merlinex M-227, F-167).
   def handle_input({:cursor_leave, _coords}, {:menu_header_hit, menu_id}, scene) do
@@ -558,6 +582,14 @@ defmodule ScenicWidgets.MenuBar do
 
   def handle_input(_input, _context, scene) do
     {:noreply, scene}
+  end
+
+  defp put_state(scene, state, new_state) do
+    graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
+
+    scene
+    |> assign(state: new_state, graph: graph)
+    |> push_graph(graph)
   end
 
   # A host that sets `notify_open_close: true` in the bar's data hears
