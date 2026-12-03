@@ -1026,6 +1026,18 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
+  # Plain PageDown/PageUp page the outline, as Home/End jump it: a host
+  # that pages another pane on these keys leaves them to the side nav while
+  # it holds the keys (Merlinex M-494, F-399).
+  def handle_input({:key, {key, 1, mods}}, _context, scene)
+      when key in [:key_pagedown, :key_pageup] do
+    case {key, plain_key?(mods)} do
+      {:key_pagedown, true} -> handle_keyboard(scene, &Reducer.handle_key_page_down/1)
+      {:key_pageup, true} -> handle_keyboard(scene, &Reducer.handle_key_page_up/1)
+      {_key, false} -> {:noreply, scene}
+    end
+  end
+
   def handle_input(
         {:key, {:key_esc, 1, _}},
         _context,

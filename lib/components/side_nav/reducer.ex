@@ -234,6 +234,46 @@ defmodule ScenicWidgets.SideNav.Reducer do
   end
 
   @doc """
+  Handle PageDown - move focus a frame's worth of rows down (one row less,
+  so the row it leaves stays in view), stopping at the last row.
+  """
+  def handle_key_page_down(%State{} = state), do: page_focus(state, 1)
+
+  @doc """
+  Handle PageUp - move focus a frame's worth of rows up, stopping at the
+  first row.
+  """
+  def handle_key_page_up(%State{} = state), do: page_focus(state, -1)
+
+  defp page_focus(%State{} = state, direction) do
+    visible = State.visible_items(state)
+
+    case {state.focused_id || state.active_id, visible} do
+      {_current, []} ->
+        state
+
+      {nil, [first_id | _]} ->
+        State.set_focused(state, first_id)
+
+      {current, visible} ->
+        # A focus inside a folded group is not a row: as Down/Up, no move.
+        case Enum.find_index(visible, &(&1 == current)) do
+          nil ->
+            state
+
+          index ->
+            target_index = (index + direction * page_rows(state)) |> max(0) |> min(length(visible) - 1)
+            target_id = Enum.at(visible, target_index)
+            new_state = State.set_focused(state, target_id)
+            auto_scroll_to_item(new_state, target_id)
+        end
+    end
+  end
+
+  defp page_rows(%State{frame: frame, theme: theme}),
+    do: max(div(trunc(frame.size.height), theme.item_height) - 1, 1)
+
+  @doc """
   Handle Escape key - clear focus.
   """
   def handle_key_escape(%State{} = state) do
