@@ -93,7 +93,9 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
     # Binary search for the longest prefix that fits
     truncated = find_max_fitting_prefix(text, available_width, font_size, fm)
 
-    {:truncated, truncated <> ellipsis}
+    # A cut just after a space would read "word ...": drop the gap, as
+    # TextField's `ellipsis:` does (Merlinex M-532)
+    {:truncated, String.trim_trailing(truncated) <> ellipsis}
   end
 
   defp find_max_fitting_prefix(text, max_width, font_size, fm) do
