@@ -66,6 +66,12 @@ defmodule ScenicWidgets.SideNav.State do
     # keeps the content at the frame's width and cuts the title with "…", so
     # there is no horizontal range for a wheel or a Down to move into.
     :overflow_x,
+    # What Escape does once no row is focused. `false` (the default, Quillex's
+    # file tree, whose root tracks the keyboard owner itself): nothing more.
+    # `true`: the nav lets go of the keys (`focused: false`), as a host's
+    # `:blur` would, so a host that asks the nav whether it holds the keys
+    # (`handle_fetch/2`) hands them to its other panes (Merlinex M-503).
+    :escape_releases_keys,
     # Currently hovered item (for hover effects)
     :hovered_id,
     # MapSet of expanded node IDs
@@ -183,6 +189,7 @@ defmodule ScenicWidgets.SideNav.State do
       rename_caret: 0,
       focused_id: Map.get(data, :focused_id),
       overflow_x: overflow_x,
+      escape_releases_keys: Map.get(data, :escape_releases_keys, false),
       expanded: initial_expanded,
       scroll:
         init_scroll(data.frame,
