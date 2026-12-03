@@ -947,13 +947,22 @@ defmodule ScenicWidgets.TextField.State do
   """
   @doc """
   Where the caret's row is drawn, from the top of the field's frame:
-  `%{y: top, height: line_height}`. Follows word wrap and the field's own
-  scroll, so a host can scroll its own view to keep the caret in sight.
+  `%{y: top, height: line_height, content_height: all_rows}`. Follows word
+  wrap and the field's own scroll, so a host can scroll its own view to keep the caret in sight.
   """
   def caret_row(%__MODULE__{} = state) do
     {display_line, _col} = ScenicWidgets.TextField.Renderer.source_to_display_cursor(state, state.cursor)
     height = line_height(state)
-    %{y: (display_line - 1) * height + 4 - state.scroll.offset_y, height: height}
+    rows = ScenicWidgets.TextField.Renderer.display_row_count(state)
+
+    # `content_height`: every drawn row (wrapped rows counted) with the 4 px
+    # pad above and below, so a host can size the field to its text
+    # (Merlinex's card growing with a body being typed, M-60).
+    %{
+      y: (display_line - 1) * height + 4 - state.scroll.offset_y,
+      height: height,
+      content_height: rows * height + 8
+    }
   end
 
   def line_height(%__MODULE__{font: %{size: size}}) do
