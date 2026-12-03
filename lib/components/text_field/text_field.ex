@@ -734,6 +734,14 @@ defmodule ScenicWidgets.TextField do
 
   defp maybe_report_caret(_scene, _old_state, _new_state), do: :ok
 
+  # A field that reports its caret scrolls itself to the caret when it takes
+  # focus, so the row it reports is one it draws (a caret left at the end of
+  # a long body, Tab into it).
+  defp caret_into_view_on_focus(%State{focused: false}, %State{report_caret: true, focused: true} = new_state),
+    do: new_state |> State.ensure_cursor_visible() |> State.advance_render_window()
+
+  defp caret_into_view_on_focus(_old_state, new_state), do: new_state
+
   # ===== EXTERNAL CONTROL (Phase 3) =====
 
   @doc """
@@ -872,7 +880,7 @@ defmodule ScenicWidgets.TextField do
 
   def handle_put(:focus, scene) do
     # Focus the text field
-    state = State.focus(scene.assigns.state)
+    state = caret_into_view_on_focus(scene.assigns.state, State.focus(scene.assigns.state))
     update_scene(scene, scene.assigns.state, state)
   end
 
@@ -1391,6 +1399,9 @@ defmodule ScenicWidgets.TextField do
       end
 
       sync_codepoint_capture(scene, old_state, new_state)
+      # The host giving focus (Tab into a field) puts the caret on screen.
+      new_state = caret_into_view_on_focus(old_state, new_state)
+      maybe_report_caret(scene, old_state, new_state)
       graph = Renderer.initial_render(Graph.build(), new_state)
 
       # A host re-renders every field it holds when anything changes (Merlinex
