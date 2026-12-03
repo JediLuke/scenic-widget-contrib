@@ -721,14 +721,14 @@ defmodule ScenicWidgets.TextField do
   end
 
   # A host that asked (`report_caret: true`) hears where the caret row is
-  # each time it moves on screen in a focused field: typed, pasted, an arrow,
-  # a click, the field's own scroll (Merlinex M-53, a river that follows the
-  # caret of a card taller than the window).
+  # each time the caret moves or the text changes in a focused field, and
+  # when the field takes focus: typed, pasted, an arrow, a click (Merlinex
+  # M-53, a river that follows the caret of a card taller than the window).
+  # The field's own scroll alone (a wheel over it) reports nothing, or the
+  # host would scroll back to the caret the user is scrolling away from.
   defp maybe_report_caret(scene, old_state, %State{report_caret: true, focused: true} = new_state) do
-    row = State.caret_row(new_state)
-
-    if not old_state.focused or row != State.caret_row(old_state) do
-      send_parent_event(scene, {:caret_moved, new_state.id, row})
+    if not old_state.focused or old_state.cursor != new_state.cursor or old_state.lines != new_state.lines do
+      send_parent_event(scene, {:caret_moved, new_state.id, State.caret_row(new_state)})
     end
   end
 
