@@ -618,8 +618,9 @@ defmodule ScenicWidgets.TextField.Reducer do
         end
 
       # A third press there within the double-click time selects the whole
-      # line, up to its newline (a triple-click, as GTK and browsers do).
-      triple_click? = double_click? and state.last_click_selected == :word
+      # line, up to its newline (a triple-click, as GTK and browsers do),
+      # also when the double-click fell on whitespace and took no word.
+      triple_click? = double_click? and state.last_click_selected == :double
 
       word =
         if double_click? and not triple_click?,
@@ -652,7 +653,7 @@ defmodule ScenicWidgets.TextField.Reducer do
                 text_drag_start: nil,
                 last_click_time: now,
                 last_click_pos: {line, col},
-                last_click_selected: :word
+                last_click_selected: :double
             }
 
           true ->
@@ -664,7 +665,7 @@ defmodule ScenicWidgets.TextField.Reducer do
                 text_drag_start: {line, col},
                 last_click_time: now,
                 last_click_pos: {line, col},
-                last_click_selected: nil
+                last_click_selected: if(double_click?, do: :double)
             }
         end
 

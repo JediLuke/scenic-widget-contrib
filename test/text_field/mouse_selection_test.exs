@@ -174,5 +174,41 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
 
       assert state.selection == nil
     end
+
+    test "a third press on another word in the double-click time is a plain caret there" do
+      state = field("Plan the cobalt expedition")
+      first = at(state, 12)
+      other = at(state, 19)
+
+      state =
+        state
+        |> press(first)
+        |> release(first)
+        |> press(first)
+        |> release(first)
+        |> press(other)
+        |> release(other)
+
+      assert state.selection == nil
+      assert state.cursor == {1, 19}
+    end
+
+    test "after a double-click on whitespace, a third press there still selects the line" do
+      state = field("Plan the   cobalt")
+      pos = at(state, 10)
+
+      state =
+        state
+        |> press(pos)
+        |> release(pos)
+        |> press(pos)
+        |> release(pos)
+
+      assert state.selection == nil
+
+      state = state |> press(pos) |> release(pos)
+
+      assert copy(state) == "Plan the   cobalt"
+    end
   end
 end
