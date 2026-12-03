@@ -30,4 +30,26 @@ defmodule ScenicWidgets.SideNav.EscapeTest do
     state = state |> Reducer.handle_key_escape() |> Reducer.handle_key_escape()
     assert {state.focused, state.focused_id} == {true, nil}
   end
+
+  # Merlinex M-514 (F-418): the host hears the Escape that let go of the
+  # keys after the nav has blurred; the count tells it that Escape was the
+  # nav's. Only a release counts: clearing the row, or Escape with no
+  # escape_releases_keys, does not.
+  test "each Escape that lets go of the keys counts once in escape_releases" do
+    state = %{state(%{escape_releases_keys: true}) | focused: true, focused_id: "row-2"}
+    assert state.escape_releases == 0
+
+    state = Reducer.handle_key_escape(state)
+    assert state.escape_releases == 0
+
+    state = Reducer.handle_key_escape(state)
+    assert {state.focused, state.escape_releases} == {false, 1}
+
+    state = %{state | focused: true} |> Reducer.handle_key_escape()
+    assert state.escape_releases == 2
+
+    quillex = %{state(%{}) | focused: true, focused_id: "row-2"}
+    quillex = quillex |> Reducer.handle_key_escape() |> Reducer.handle_key_escape()
+    assert quillex.escape_releases == 0
+  end
 end

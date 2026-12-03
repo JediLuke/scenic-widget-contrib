@@ -89,6 +89,11 @@ defmodule ScenicWidgets.SideNav.State do
     :scrollbar_drag_offset,
     # Component-level keyboard focus — all key input is ignored while false
     focused: false,
+    # How many times Escape has let go of the keys (`escape_releases_keys`).
+    # The host hears the same Escape, but after the nav has blurred: a host
+    # that remembers the count it last saw tells that Escape (already the
+    # nav's) from a later one meant for its other panes (Merlinex M-514).
+    escape_releases: 0,
     # Whether the pointer reaches the nav: the wheel scrolls it and a row under
     # the pointer is drawn hovered. A host sets `pointer?: false` while a modal
     # dialog's backdrop covers the nav, so nothing moves or lights up behind it.

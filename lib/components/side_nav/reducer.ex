@@ -277,10 +277,11 @@ defmodule ScenicWidgets.SideNav.Reducer do
   Handle Escape key - clear the focused row. With no row focused, a nav
   built with `escape_releases_keys: true` lets go of the keys instead
   (`focused: false`): the first Escape after a row click clears the row,
-  the second hands the keyboard back to the host's other panes.
+  the second hands the keyboard back to the host's other panes, and
+  counts in `escape_releases` (a host's way to know that Escape was spent).
   """
   def handle_key_escape(%State{focused_id: nil, escape_releases_keys: true} = state) do
-    %{state | focused: false}
+    %{state | focused: false, escape_releases: state.escape_releases + 1}
   end
 
   def handle_key_escape(%State{} = state) do
