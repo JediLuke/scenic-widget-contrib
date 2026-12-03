@@ -39,16 +39,25 @@ defmodule ScenicWidgets.MenuBar.Api do
   end
   
   @doc """
-  Get the list of item IDs for a specific menu.
+  Get the ids of a menu's items that a press chooses, in menu order.
+
+  A `:separator`, a disabled item (`{id, label, :disabled}`) and a
+  sub-menu's header choose nothing, so they are left out.
   """
   def menu_item_ids(%State{menu_map: menu_map}, menu_id) do
     case Map.get(menu_map, menu_id) do
       {_label, items} ->
-        Enum.map(items, fn {item_id, _label} -> item_id end)
+        Enum.flat_map(items, &choosable_id/1)
       nil ->
         []
     end
   end
+
+  defp choosable_id(:separator), do: []
+  defp choosable_id({_item_id, _label, :disabled}), do: []
+  defp choosable_id({:sub_menu, _label, _sub_items}), do: []
+  defp choosable_id({item_id, _label}) when is_binary(item_id), do: [item_id]
+  defp choosable_id({item_id, _label, action}) when is_binary(item_id) and is_function(action, 0), do: [item_id]
   
   @doc """
   Update the menu map (add/remove menus or items).
