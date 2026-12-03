@@ -232,10 +232,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
       State.in_list?(state, coords) ->
         handle_list_click(scene, state, local_y)
 
-      # The second press of the double-click that opened the dialog
+      # A later press of the double- (or triple-) click that opened the dialog
       not State.in_dialog?(state, local_x, local_y) and
           State.outside_press_ignored?(state, System.monotonic_time(:millisecond)) ->
-        {:noreply, scene}
+        state = State.ignore_outside_press(state, System.monotonic_time(:millisecond))
+        {:noreply, assign(scene, state: state)}
 
       # Click outside dialog = cancel
       not State.in_dialog?(state, local_x, local_y) ->

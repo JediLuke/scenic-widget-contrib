@@ -65,6 +65,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :checkable,
     :checked_key,
     :opened_at,
+    # Outside presses are ignored for `ignore_outside_press_ms` from here: the
+    # opening, then each press ignored as a tail (a run of presses is one gesture)
+    :outside_press_from,
     :ignore_outside_press_ms,
     :read_only,
     # {press_y, scroll_offset at the press} while the scrollbar thumb is held
@@ -112,6 +115,7 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
 
     dialog_x = (vp_width - dimensions.dialog_width) / 2
     dialog_y = (vp_height - dimensions.dialog_height) / 2
+    opened_at = System.monotonic_time(:millisecond)
 
     %__MODULE__{
       id: opts[:id] || :list_selector_dialog,
@@ -136,7 +140,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       double_click_ms: opts[:double_click_ms] || 400,
       checkable: opts[:checkable] == true,
       checked_key: opts[:checked_key] || :checked,
-      opened_at: System.monotonic_time(:millisecond),
+      opened_at: opened_at,
+      outside_press_from: opened_at,
       ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0,
       read_only: opts[:read_only] == true
     }
@@ -313,12 +318,22 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
 
   @doc """
   True when a press outside the dialog at `now` (monotonic ms) comes within
-  `:ignore_outside_press_ms` of the dialog opening, so it must not cancel it:
-  the tail of the double-click that opened the dialog.
+  `:ignore_outside_press_ms` of the dialog opening, or of the last press so
+  ignored, so it must not cancel it: the tail of the run of presses that
+  opened the dialog.
   """
-  def outside_press_ignored?(%__MODULE__{opened_at: opened_at, ignore_outside_press_ms: ms}, now)
+  def outside_press_ignored?(%__MODULE__{outside_press_from: from, ignore_outside_press_ms: ms}, now)
       when is_integer(now) do
-    now - opened_at < ms
+    now - from < ms
+  end
+
+  @doc """
+  Record an outside press ignored at `now` as a tail: the window starts again
+  from it, so every press of a run, each within the window of the one before,
+  is the gesture that opened the dialog (a slow triple-click, Merlinex M-517).
+  """
+  def ignore_outside_press(%__MODULE__{} = state, now) when is_integer(now) do
+    %{state | outside_press_from: now}
   end
 
   @doc """

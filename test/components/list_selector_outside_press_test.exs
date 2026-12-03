@@ -25,4 +25,19 @@ defmodule ScenicWidgets.ListSelectorOutsidePressTest do
     refute State.outside_press_ignored?(s, s.opened_at + 500)
     refute State.outside_press_ignored?(s, s.opened_at + 5_000)
   end
+
+  test "each ignored press opens a new window: a slow run of presses is one gesture (Merlinex M-517)" do
+    s = state(ignore_outside_press_ms: 500)
+    second = s.opened_at + 280
+    assert State.outside_press_ignored?(s, second)
+    s = State.ignore_outside_press(s, second)
+    # 560 ms after the opening, 280 ms after the ignored second press
+    assert State.outside_press_ignored?(s, s.opened_at + 560)
+    refute State.outside_press_ignored?(s, second + 500)
+  end
+
+  test "a press that cancels is not refreshed: the window still runs from the opening" do
+    s = state(ignore_outside_press_ms: 500)
+    refute State.outside_press_ignored?(s, s.opened_at + 600)
+  end
 end
