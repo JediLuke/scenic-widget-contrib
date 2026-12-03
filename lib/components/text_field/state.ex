@@ -77,6 +77,11 @@ defmodule ScenicWidgets.TextField.State do
     # Host says something drawn over the field owns the keys: none reach
     # it, Escape included (the `key_shield:` option)
     :key_shield,
+    # Tell the host where the caret row is whenever it moves while focused
+    # (`{:caret_moved, id, %{y: y, height: h}}`, y from the frame's top), so
+    # a host that scrolls the field can keep the caret in view (the
+    # `report_caret:` option, Merlinex M-53)
+    :report_caret,
     # Take a press only where the hit test gives it to this field
     :hit_test_press,
     # Right-click menu anchored in the line-number gutter.
@@ -316,6 +321,7 @@ defmodule ScenicWidgets.TextField.State do
       overlay_open: Map.get(data, :overlay_open, false),
       click_shield: Map.get(data, :click_shield, false),
       key_shield: Map.get(data, :key_shield, false),
+      report_caret: Map.get(data, :report_caret, false),
       hit_test_press: Map.get(data, :hit_test_press, false),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
@@ -906,6 +912,17 @@ defmodule ScenicWidgets.TextField.State do
   @doc """
   Calculate line height from font size and metrics.
   """
+  @doc """
+  Where the caret's row is drawn, from the top of the field's frame:
+  `%{y: top, height: line_height}`. Follows word wrap and the field's own
+  scroll, so a host can scroll its own view to keep the caret in sight.
+  """
+  def caret_row(%__MODULE__{} = state) do
+    {display_line, _col} = ScenicWidgets.TextField.Renderer.source_to_display_cursor(state, state.cursor)
+    height = line_height(state)
+    %{y: (display_line - 1) * height + 4 - state.scroll.offset_y, height: height}
+  end
+
   def line_height(%__MODULE__{font: %{size: size}}) do
     # Use font size as line height
     # Could be enhanced with FontMetrics.ascent + descent if needed
