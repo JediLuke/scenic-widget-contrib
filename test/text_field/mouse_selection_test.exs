@@ -131,4 +131,48 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
       assert copy(state) == "first"
     end
   end
+
+  describe "a triple-click" do
+    test "selects the whole line, not the word the double-click took (Merlinex M-528)" do
+      state = field("Plan the cobalt expedition")
+      pos = at(state, 12)
+
+      state =
+        state
+        |> press(pos)
+        |> release(pos)
+        |> press(pos)
+        |> release(pos)
+        |> press(pos)
+        |> release(pos)
+
+      assert copy(state) == "Plan the cobalt expedition"
+    end
+
+    test "in a multi-line field selects its own line up to the newline" do
+      state = field("first line\nsecond line", mode: :multi_line)
+      pos = at(state, 3)
+
+      state =
+        state
+        |> press(pos)
+        |> release(pos)
+        |> press(pos)
+        |> release(pos)
+        |> press(pos)
+        |> release(pos)
+
+      assert copy(state) == "first line"
+    end
+
+    test "a fourth press starts over with a caret" do
+      state = field("Plan the cobalt expedition")
+      pos = at(state, 12)
+
+      state =
+        Enum.reduce(1..4, state, fn _, state -> state |> press(pos) |> release(pos) end)
+
+      assert state.selection == nil
+    end
+  end
 end

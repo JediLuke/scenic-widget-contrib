@@ -187,6 +187,9 @@ defmodule ScenicWidgets.TextField.State do
     :last_click_time,
     # {line, col} of last click for double-click detection
     :last_click_pos,
+    # :word right after a double-click, so a third press on the same place
+    # within the double-click time selects the whole line (a triple-click)
+    :last_click_selected,
 
     # Syntax/structural highlighting. `highlights` is what a highlight source
     # last published for THIS document: %{line_no => {line_text, spans}} with

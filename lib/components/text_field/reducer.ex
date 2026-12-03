@@ -617,22 +617,45 @@ defmodule ScenicWidgets.TextField.Reducer do
             false
         end
 
-      word = if double_click?, do: State.word_boundaries_at(state, {line, col})
+      # A third press there within the double-click time selects the whole
+      # line, up to its newline (a triple-click, as GTK and browsers do).
+      triple_click? = double_click? and state.last_click_selected == :word
+
+      word =
+        if double_click? and not triple_click?,
+          do: State.word_boundaries_at(state, {line, col})
 
       new_state =
-        case word do
-          {start_col, end_col} ->
+        cond do
+          triple_click? ->
+            line_end = String.length(State.get_line(state, line)) + 1
+
+            %{
+              state
+              | cursor: {line, line_end},
+                selection: {{line, 1}, {line, line_end}},
+                text_drag: nil,
+                text_drag_start: nil,
+                last_click_time: nil,
+                last_click_pos: nil,
+                last_click_selected: nil
+            }
+
+          word != nil ->
+            {start_col, end_col} = word
+
             %{
               state
               | cursor: {line, end_col},
                 selection: {{line, start_col}, {line, end_col}},
                 text_drag: nil,
                 text_drag_start: nil,
-                last_click_time: nil,
-                last_click_pos: nil
+                last_click_time: now,
+                last_click_pos: {line, col},
+                last_click_selected: :word
             }
 
-          nil ->
+          true ->
             %{
               state
               | cursor: {line, col},
@@ -640,7 +663,8 @@ defmodule ScenicWidgets.TextField.Reducer do
                 text_drag: true,
                 text_drag_start: {line, col},
                 last_click_time: now,
-                last_click_pos: {line, col}
+                last_click_pos: {line, col},
+                last_click_selected: nil
             }
         end
 
