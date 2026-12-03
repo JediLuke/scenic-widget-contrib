@@ -192,6 +192,25 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
       item_y = padding(state) + (index * item_height(state))
       
       case item do
+        :separator ->
+          # A separator (F-360): a thin rule across its row. Its background
+          # takes the press, which chooses nothing and leaves the menu open.
+          rule_y = item_y + item_height(state) / 2
+          rule_w = sub_menu_width(state) - 2 * padding(state)
+
+          g
+          |> Primitives.rect(
+            {rule_w, item_height(state)},
+            fill: state.theme.dropdown_bg,
+            translate: {padding(state), item_y},
+            id: {:dropdown_item_bg, menu_id, "separator_#{index}"},
+            input: [:cursor_pos, :cursor_button]
+          )
+          |> Primitives.line(
+            {{padding(state) * 2, rule_y}, {padding(state) + rule_w - padding(state), rule_y}},
+            stroke: {1, disabled_text(state)}
+          )
+
         {item_id, label, :disabled} when is_binary(item_id) ->
           # A disabled item (`{id, label, :disabled}`): drawn dim, never lit,
           # and a press on it chooses nothing (`State`, `Reducer`). Its
@@ -745,6 +764,25 @@ defmodule ScenicWidgets.MenuBar.OptimizedRenderizer do
       item_y = padding(state) + (index * item_height(state))
 
       case item do
+        :separator ->
+          # A separator (F-360): a thin rule across its row. Its background
+          # takes the press, which chooses nothing and leaves the menu open.
+          rule_y = item_y + item_height(state) / 2
+          rule_w = sub_menu_width(state) - 2 * padding(state)
+
+          g
+          |> Primitives.rect(
+            {rule_w, item_height(state)},
+            fill: state.theme.dropdown_bg,
+            translate: {padding(state), item_y},
+            id: {:sub_dropdown_item_bg, sub_menu_id, "separator_#{index}"},
+            input: [:cursor_pos, :cursor_button]
+          )
+          |> Primitives.line(
+            {{padding(state) * 2, rule_y}, {padding(state) + rule_w - padding(state), rule_y}},
+            stroke: {1, disabled_text(state)}
+          )
+
         {item_id, label, :disabled} when is_binary(item_id) ->
           # A disabled item (`{id, label, :disabled}`): drawn dim, never lit,
           # and a press on it chooses nothing (`State`, `Reducer`). Its

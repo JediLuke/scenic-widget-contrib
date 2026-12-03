@@ -225,6 +225,12 @@ defmodule ScenicWidgets.MenuBar.Reducer do
             new_state = %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
             {:menu_item_clicked, item_id, new_state}
 
+          {:ok, {_parent_id, _sub_menu_id, nil}} ->
+            # Inside an open sub-menu but on no item that chooses (a
+            # disabled row, a separator, its padding): the menu stays open,
+            # as it does for those in the dropdown.
+            {:noop, state}
+
           _ ->
             # Not in sub-menu, check main dropdown
             case State.point_in_dropdown?(state, coords) do

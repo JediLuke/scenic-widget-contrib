@@ -107,6 +107,18 @@ defmodule ScenicWidgets.MenuBar.State do
       item_y = dropdown_y + padding + (index * item_height)
 
       case item do
+        :separator ->
+          # A separator keeps a row as a disabled item does: hover and press
+          # pass it by, so a press on it leaves the menu open (F-360).
+          {"separator_#{index}", %{
+            x: dropdown_x + padding,
+            y: item_y,
+            width: width - (2 * padding),
+            height: item_height,
+            type: :disabled,
+            action: nil
+          }}
+
         {item_id, _label} when is_binary(item_id) ->
           # Regular menu item (2-tuple format): {item_id, label}
           {item_id, %{

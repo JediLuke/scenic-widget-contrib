@@ -153,6 +153,10 @@ defmodule ScenicWidgets.MenuBar do
         {id, label, :disabled} when is_binary(id) and is_binary(label) ->
           item
 
+        # A separator: a thin rule between groups of items, chooses nothing
+        :separator ->
+          item
+
         # Already in 2-tuple format {id, label}
         {id, label} when is_binary(id) and is_binary(label) ->
           item
