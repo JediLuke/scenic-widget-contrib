@@ -33,6 +33,9 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
 
   defp press(state, pos), do: input(state, {:cursor_button, {:btn_left, 1, [], pos}})
   defp release(state, pos), do: input(state, {:cursor_button, {:btn_left, 0, [], pos}})
+  defp shift_press(state, pos), do: input(state, {:cursor_button, {:btn_left, 1, [:shift], pos}})
+  defp shift_release(state, pos), do: input(state, {:cursor_button, {:btn_left, 0, [:shift], pos}})
+  defp shift_click(state, pos), do: state |> shift_press(pos) |> shift_release(pos)
   defp move(state, pos), do: input(state, {:cursor_pos, pos})
 
   defp input(state, event) do
@@ -209,6 +212,72 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
       state = state |> press(pos) |> release(pos)
 
       assert copy(state) == "Plan the   cobalt"
+    end
+  end
+
+  describe "a Shift+click" do
+    test "selects from the caret to the clicked point (Merlinex M-529)" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> press(at(state, 3)) |> release(at(state, 3)) |> shift_click(at(state, 25))
+
+      assert copy(state) == "small fixture for QA. "
+      assert state.cursor == {1, 25}
+    end
+
+    test "backwards from the caret selects the same way" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> press(at(state, 25)) |> release(at(state, 25)) |> shift_click(at(state, 3))
+
+      assert copy(state) == "small fixture for QA. "
+      assert state.cursor == {1, 3}
+    end
+
+    test "a second Shift+click moves the selection's far end and keeps its anchor" do
+      state = field("A small fixture for QA. Start at the top")
+
+      state =
+        state
+        |> press(at(state, 3))
+        |> release(at(state, 3))
+        |> shift_click(at(state, 25))
+        |> shift_click(at(state, 8))
+
+      assert copy(state) == "small"
+    end
+
+    test "extends a word a double-click selected from that word's start" do
+      state = field("Plan the cobalt expedition")
+      pos = at(state, 12)
+      state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
+      assert copy(state) == "cobalt"
+
+      state = shift_click(state, at(state, 27))
+      assert copy(state) == "cobalt expedition"
+    end
+
+    test "the next character replaces what it selected" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> press(at(state, 3)) |> release(at(state, 3)) |> shift_click(at(state, 25))
+      state = input(state, {:codepoint, {"Z", []}})
+
+      assert State.get_text(state) == "A ZStart at the top"
+    end
+
+    test "on the caret itself leaves a caret" do
+      state = field("A small fixture")
+      state = state |> press(at(state, 3)) |> release(at(state, 3)) |> shift_click(at(state, 3))
+
+      assert state.selection == nil
+      assert state.cursor == {1, 3}
+    end
+
+    test "on an unfocused field focuses it with a caret, as a plain press does" do
+      state = field("A small fixture", focused: false)
+      state = shift_click(state, at(state, 3))
+
+      assert state.focused
+      assert state.selection == nil
+      assert state.cursor == {1, 3}
     end
   end
 end

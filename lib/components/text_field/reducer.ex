@@ -545,7 +545,7 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   # Click on scrollbar - start drag (check before focus handling)
-  def process_input(%State{} = state, {:cursor_button, {:btn_left, 1, _, pos}}) do
+  def process_input(%State{} = state, {:cursor_button, {:btn_left, 1, mods, pos}}) do
     case State.scrollbar_hit_test(state, pos) do
       :x ->
         # Start horizontal scrollbar drag
@@ -569,9 +569,42 @@ defmodule ScenicWidgets.TextField.Reducer do
 
       nil ->
         # Not on scrollbar - handle focus
-        handle_click_focus(state, pos)
+        handle_click_focus(state, pos, mods)
     end
   end
+
+  # Shift+press inside a focused field: select from the selection's anchor
+  # (or the caret) to the pressed point, as GTK and browsers do; a drag with
+  # the button held goes on extending from that anchor (Merlinex M-529).
+  defp handle_click_focus(%State{focused: true} = state, pos, [_ | _] = mods) do
+    if :shift in mods and State.point_inside?(state, pos) do
+      head = State.click_to_cursor(state, pos)
+
+      anchor =
+        case state.selection do
+          {anchor, _head} -> anchor
+          nil -> state.cursor
+        end
+
+      new_state = %{
+        state
+        | cursor: head,
+          selection: if(head == anchor, do: nil, else: {anchor, head}),
+          text_drag: true,
+          text_drag_start: anchor,
+          last_click_time: nil,
+          last_click_pos: nil,
+          last_click_selected: nil
+      }
+
+      {:event, {:text_changed, state.id, State.get_text(new_state)},
+       State.ensure_cursor_visible(new_state)}
+    else
+      handle_click_focus(state, pos)
+    end
+  end
+
+  defp handle_click_focus(state, pos, _mods), do: handle_click_focus(state, pos)
 
   defp handle_click_focus(%State{focused: false} = state, pos) do
     inside = State.point_inside?(state, pos)
