@@ -55,4 +55,45 @@ defmodule ScenicWidgets.MenuBar.PressGuardTest do
   test "a press on a header is not swallowed: it opens that menu" do
     refute MenuBar.press_swallowed?(closed_bar(), chosen({20, 22}), {20, 20})
   end
+
+  # A slow triple-click on the item (Merlinex M-524, F-428): each swallowed
+  # press starts the guard's window again, so a third press within the
+  # window of the second (but past the first's) is swallowed too.
+  describe "a swallowed press starts the window again" do
+    defp guarded_scene(ref, ms) do
+      %Scenic.Scene{
+        assigns: %{
+          data: %{ignore_press_after_item_ms: ms},
+          state: closed_bar(),
+          press_guard: {:armed, ref, chosen()}
+        }
+      }
+    end
+
+    defp press(scene, point),
+      do: MenuBar.handle_input({:cursor_button, {:btn_left, 1, [], point}}, nil, scene)
+
+    test "the swallowed press's guard has a new window, and the first window ends nothing" do
+      old = make_ref()
+      {:noreply, scene} = press(guarded_scene(old, 60), {76, 61})
+      assert {:until_release, new, _chosen} = scene.assigns.press_guard
+      refute new == old
+
+      # The first window's timer is stale: the guard stays up.
+      assert {:noreply, ^scene} = MenuBar.handle_info({:end_press_guard, old}, scene)
+
+      # The new window ends 60 ms after the swallowed press.
+      assert_receive {:end_press_guard, ^new}, 200
+    end
+
+    test "the release arms the guard again on the new window" do
+      {:noreply, scene} = press(guarded_scene(make_ref(), 60), {76, 61})
+      {:until_release, new, chosen} = scene.assigns.press_guard
+
+      {:noreply, scene} =
+        MenuBar.handle_input({:cursor_button, {:btn_left, 0, [], {76, 61}}}, nil, scene)
+
+      assert scene.assigns.press_guard == {:armed, new, chosen}
+    end
+  end
 end

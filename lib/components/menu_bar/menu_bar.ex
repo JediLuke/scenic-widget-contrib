@@ -369,10 +369,15 @@ defmodule ScenicWidgets.MenuBar do
   # dropdown (Merlinex M-288, F-218; M-307, F-234: a hand drifts 5 px and
   # more; M-313, F-240: every such press until the window ends). Any
   # other press ends the guard and goes back through the viewport to what is
-  # under it (a header, the prompt or dialog the item opened).
+  # under it (a header, the prompt or dialog the item opened). A swallowed
+  # press starts the window again (`guard_timer/1`): a slow triple-click, each
+  # press within the double-click time of the one before, is one gesture, so
+  # its third press does not reach the dialog the item opened as an outside
+  # press and close it (Merlinex M-524, F-428).
   def handle_input({:cursor_button, {:btn_left, 1, _mods, coords}} = press, _context,
-        %{assigns: %{press_guard: {:armed, ref, chosen}}} = scene) do
+        %{assigns: %{press_guard: {:armed, _ref, chosen}}} = scene) do
     if press_swallowed?(scene.assigns.state, chosen, coords) do
+      ref = guard_timer(Map.fetch!(scene.assigns.data, :ignore_press_after_item_ms))
       {:noreply, assign(scene, press_guard: {:until_release, ref, chosen})}
     else
       :ok = release_input(scene)
@@ -463,10 +468,17 @@ defmodule ScenicWidgets.MenuBar do
 
       ms when is_integer(ms) and ms > 0 ->
         :ok = capture_input(scene, [:cursor_button])
-        ref = make_ref()
-        Process.send_after(self(), {:end_press_guard, ref}, ms)
-        assign(scene, press_guard: {:armed, ref, chosen})
+        assign(scene, press_guard: {:armed, guard_timer(ms), chosen})
     end
+  end
+
+  # The guard's window: `{:end_press_guard, ref}` after `ms`. A timer whose
+  # ref is no longer the guard's (a swallowed press started a new window)
+  # ends nothing when it fires.
+  defp guard_timer(ms) when is_integer(ms) and ms > 0 do
+    ref = make_ref()
+    Process.send_after(self(), {:end_press_guard, ref}, ms)
+    ref
   end
 
   @impl true
@@ -476,7 +488,8 @@ defmodule ScenicWidgets.MenuBar do
   def handle_info({:end_press_guard, ref}, %{assigns: %{press_guard: {:until_release, ref, _}}} = scene),
     do: end_press_guard(scene)
 
-  # A guard that already ended (a press on a header, its release).
+  # A guard that already ended (a press on a header, its release), or a
+  # window a swallowed press started again.
   def handle_info({:end_press_guard, _ref}, scene), do: {:noreply, scene}
 
   defp end_press_guard(scene) do
