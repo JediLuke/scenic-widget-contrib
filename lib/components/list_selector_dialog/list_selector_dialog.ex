@@ -41,6 +41,11 @@ defmodule ScenicWidgets.ListSelectorDialog do
     (`handle_put/2` keeps the selection and scroll).
   - `{:list_selector_done, id}` - the Confirm button.
 
+  With `read_only: true` the list is a table to read: rows are never chosen
+  or lit, Up/Down/PageUp/PageDown/Home/End scroll it, and the Confirm button
+  or Enter closes it at any time:
+  - `{:list_selector_done, id}` - the Confirm button or Enter.
+
   ## Options
 
   - `:id` - Component identifier (default: `:list_selector_dialog`)
@@ -62,6 +67,7 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:ignore_outside_press_ms` - Ignore a press outside the dialog within this
     many ms of its opening (default: 0): the second press of a double-click
     on the button that opened it
+  - `:read_only` - A table, not a picker (default: false; see above)
   """
 
   use Scenic.Component
@@ -129,6 +135,22 @@ defmodule ScenicWidgets.ListSelectorDialog do
     {:noreply, scene}
   end
 
+  # A read-only list: Enter closes it, and the list keys scroll it
+  def handle_input({:key, {:key_enter, 1, _}}, _context, %{assigns: %{state: %State{read_only: true}}} = scene) do
+    send_parent_event(scene, {:list_selector_done, scene.assigns.id})
+    {:noreply, scene}
+  end
+
+  def handle_input({:key, {key, 1, _}}, _context, %{assigns: %{state: %State{read_only: true} = state}} = scene) do
+    new_state = State.read_only_key(state, key)
+
+    if new_state != state do
+      {:noreply, update_and_render(scene, new_state)}
+    else
+      {:noreply, scene}
+    end
+  end
+
   # Enter or Space ticks or unticks the selected row of a checkable list
   # (Space is the usual key for a tick box)
   def handle_input({:key, {key, 1, _}}, _context, %{assigns: %{state: %State{checkable: true, selected_index: idx}}} = scene)
@@ -188,8 +210,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
         emit_cancel(scene)
         {:noreply, scene}
 
-      # Confirm button of a checkable list: the ticks are already done
-      state.checkable and State.in_rect?(local_x, local_y, confirm_x, confirm_y, btn_w, btn_h) ->
+      # Confirm button of a checkable or read-only list: nothing to choose
+      (state.checkable or state.read_only) and State.in_rect?(local_x, local_y, confirm_x, confirm_y, btn_w, btn_h) ->
         send_parent_event(scene, {:list_selector_done, scene.assigns.id})
         {:noreply, scene}
 
@@ -270,6 +292,9 @@ defmodule ScenicWidgets.ListSelectorDialog do
   # ─────────────────────────────────────────────────────────────
   # Private Helpers
   # ─────────────────────────────────────────────────────────────
+
+  # A row of a read-only list takes no press
+  defp handle_list_click(scene, %State{read_only: true}, _local_y), do: {:noreply, scene}
 
   defp handle_list_click(scene, %State{checkable: true} = state, local_y) do
     clicked_idx = State.index_at_position(state, local_y)

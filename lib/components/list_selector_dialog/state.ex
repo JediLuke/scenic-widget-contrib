@@ -66,6 +66,7 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :checked_key,
     :opened_at,
     :ignore_outside_press_ms,
+    :read_only,
     # {press_y, scroll_offset at the press} while the scrollbar thumb is held
     :thumb_drag
   ]
@@ -98,6 +99,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     outside press cancels). A host that opens the dialog on a button press
     sets it so the second press of a double-click on that button, which
     lands on the backdrop, does not close what the first opened.
+  - `:read_only` - A table to read, not a picker (default: false): no row is
+    chosen or lit, the keys scroll the list, and the confirm button works
+    from the start (Merlinex M-477).
   """
   def new(opts) do
     frame = opts[:frame] || raise ArgumentError, "frame is required"
@@ -133,7 +137,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       checkable: opts[:checkable] == true,
       checked_key: opts[:checked_key] || :checked,
       opened_at: System.monotonic_time(:millisecond),
-      ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0
+      ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0,
+      read_only: opts[:read_only] == true
     }
   end
 
@@ -317,6 +322,34 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   end
 
   @doc """
+  Whether the confirm button acts (and is drawn live): always for a
+  checkable or read-only list, else only with a row chosen.
+  """
+  def confirm_enabled?(%__MODULE__{checkable: true}), do: true
+  def confirm_enabled?(%__MODULE__{read_only: true}), do: true
+  def confirm_enabled?(%__MODULE__{selected_index: idx}), do: idx != nil
+
+  @doc """
+  A key in a read-only list scrolls it and chooses nothing (Merlinex M-477):
+  Up/Down a row, PageUp/PageDown a page, Home/End to either end. Any other
+  key leaves the state as it is.
+  """
+  def read_only_key(%__MODULE__{read_only: true, dimensions: dims, items: items} = state, key) do
+    page = page_rows(state) * dims.item_height
+    all = dims.list_padding * 2 + length(items) * dims.item_height
+
+    case key do
+      :key_up -> scroll(state, -dims.item_height)
+      :key_down -> scroll(state, dims.item_height)
+      :key_pageup -> scroll(state, -page)
+      :key_pagedown -> scroll(state, page)
+      :key_home -> scroll(state, -all)
+      :key_end -> scroll(state, all)
+      _ -> state
+    end
+  end
+
+  @doc """
   Updates scroll offset, clamping to valid range.
   """
   def scroll(%__MODULE__{dimensions: dims, items: items} = state, delta) do
@@ -350,6 +383,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   The index of the row under window position `pos`, or nil when the pointer
   is off the rows (outside the list, on its scrollbar, or past the last row).
   """
+  def hover_at(%__MODULE__{read_only: true}, _pos), do: nil
+
   def hover_at(%__MODULE__{items: items} = state, {_x, y} = pos) do
     if in_rows?(state, pos) do
       idx = index_at_position(state, y - state.dialog_y)

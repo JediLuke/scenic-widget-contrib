@@ -191,7 +191,7 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   defp render_buttons(graph, %State{} = state) do
     %{dimensions: dims, theme: theme} = state
 
-    confirm_color = if state.checkable or state.selected_index do
+    confirm_color = if State.confirm_enabled?(state) do
       theme.button_confirm
     else
       theme.button_confirm_disabled
