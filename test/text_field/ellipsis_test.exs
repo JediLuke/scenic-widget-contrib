@@ -86,4 +86,22 @@ defmodule ScenicWidgets.TextField.EllipsisTest do
     assert drawn(graph) == @long
     assert content_x(graph) == -900
   end
+
+  # Merlinex M-490 (F-395): where the cut falls just after a space the line
+  # read "sigma …"; the space before the ellipsis is dropped, as the sidebar's
+  # own cut titles do. Mono advance: every start length meets the cut once.
+  test "a cut that falls after a space draws no gap before the ellipsis" do
+    s = state(%{ellipsis: true})
+
+    fits =
+      for n <- 1..30 do
+        State.fit_with_ellipsis(s, String.duplicate("a", n) <> " " <> @long, 200)
+      end
+
+    assert Enum.any?(fits, &String.ends_with?(&1, "a…")) and
+             Enum.all?(fits, &(not String.match?(&1, ~r/\s…$/u))),
+           inspect(fits)
+
+    assert Enum.all?(fits, &(State.string_width(s, &1) <= 200))
+  end
 end

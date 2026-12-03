@@ -852,7 +852,8 @@ defmodule ScenicWidgets.TextField.State do
 
   @doc """
   `text` as it fits in `room` pixels: whole when it fits, otherwise the
-  longest start of it that fits with "…" after it.
+  longest start of it that fits with "…" after it. Whitespace where the cut
+  falls is dropped, so the ellipsis follows the last word ("sigma…").
   """
   def fit_with_ellipsis(%__MODULE__{} = state, text, room) do
     if string_width(state, text) <= room do
@@ -866,6 +867,7 @@ defmodule ScenicWidgets.TextField.State do
         next = acc <> g
         if string_width(state, next) <= room, do: {:cont, next}, else: {:halt, acc}
       end)
+      |> String.trim_trailing()
       |> Kernel.<>("…")
     end
   end
