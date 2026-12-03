@@ -185,23 +185,56 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   end
 
   @doc """
-  Moves selection up by one.
+  Moves selection up by one, scrolling the list so the selected row is drawn.
   """
   def select_previous(%__MODULE__{selected_index: nil} = state) do
-    set_selected(state, 0)
+    state |> set_selected(0) |> scroll_to_selected()
   end
   def select_previous(%__MODULE__{selected_index: idx} = state) do
-    set_selected(state, idx - 1)
+    state |> set_selected(idx - 1) |> scroll_to_selected()
   end
 
   @doc """
-  Moves selection down by one.
+  Moves selection down by one, scrolling the list so the selected row is drawn.
   """
   def select_next(%__MODULE__{selected_index: nil} = state) do
-    set_selected(state, 0)
+    state |> set_selected(0) |> scroll_to_selected()
   end
   def select_next(%__MODULE__{selected_index: idx} = state) do
-    set_selected(state, idx + 1)
+    state |> set_selected(idx + 1) |> scroll_to_selected()
+  end
+
+  @doc """
+  Scrolls the list the least it takes to draw the selected row whole, so the
+  keys never move the selection onto a row the user cannot see (Merlinex
+  M-119, F-079). When the list moves, the hover is dropped: the row under a
+  still pointer is no longer the one lit (the next move finds it again).
+  """
+  def scroll_to_selected(%__MODULE__{selected_index: nil} = state), do: state
+
+  def scroll_to_selected(%__MODULE__{dimensions: dims, selected_index: idx} = state) do
+    top = dims.list_padding + idx * dims.item_height
+    bottom = top + dims.item_height
+
+    delta =
+      cond do
+        top - dims.list_padding < state.scroll_offset ->
+          top - dims.list_padding - state.scroll_offset
+
+        bottom + dims.list_padding > state.scroll_offset + dims.list_height ->
+          bottom + dims.list_padding - dims.list_height - state.scroll_offset
+
+        true ->
+          0
+      end
+
+    case scroll(state, delta) do
+      %{scroll_offset: offset} = scrolled when offset != state.scroll_offset ->
+        set_hover(scrolled, nil)
+
+      unmoved ->
+        unmoved
+    end
   end
 
   @doc """
