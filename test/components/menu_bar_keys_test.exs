@@ -1,7 +1,8 @@
 defmodule ScenicWidgets.MenuBar.KeysTest do
   # Keys in an open menu (Merlinex M-461, F-368): Down/Up light the rows a
   # press acts on, passing separators and disabled rows by; Right/Left move
-  # across the bar; Enter chooses the lit row as a press does.
+  # into and out of a sub-menu, or across the bar; Enter chooses the lit row
+  # as a press does.
   use ExUnit.Case, async: true
 
   alias ScenicWidgets.MenuBar.{Reducer, State}
@@ -16,7 +17,7 @@ defmodule ScenicWidgets.MenuBar.KeysTest do
              {"new", "New"},
              :separator,
              {"close", "Close", :disabled},
-             {:sub_menu, "Recent", [{"r1", "One"}]},
+             {:sub_menu, "Recent", [{"r0", "Dim", :disabled}, {"r1", "One"}, :separator, {"r2", "Two"}]},
              {"quit", "Quit", fn -> send(self(), :quit_ran) end}
            ]},
         b_edit: {"Edit", [{"undo", "Undo"}]},
@@ -74,12 +75,38 @@ defmodule ScenicWidgets.MenuBar.KeysTest do
              Reducer.handle_key(keys(open(:a_file), [:key_down]), :key_enter)
   end
 
-  test "Enter on a sub-menu's header opens it; Down closes it again" do
+  test "Right on a sub-menu's header opens it and lights its first row a press acts on" do
+    state = keys(open(:a_file), [:key_down, :key_down, :key_right])
+    assert state.active_sub_menus == %{a_file: "submenu_recent"}
+    assert state.hovered_dropdown == {"submenu_recent", "r1"}
+    assert state.active_menu == :a_file
+  end
+
+  test "Down and Up move inside the open sub-menu, wrapping, past its dim row and rule" do
+    state = keys(open(:a_file), [:key_down, :key_down, :key_right, :key_down])
+    assert state.hovered_dropdown == {"submenu_recent", "r2"}
+    assert keys(state, [:key_down]).hovered_dropdown == {"submenu_recent", "r1"}
+    assert keys(state, [:key_up, :key_up]).hovered_dropdown == {"submenu_recent", "r2"}
+    assert keys(state, [:key_down]).active_sub_menus == %{a_file: "submenu_recent"}
+  end
+
+  test "Left in a sub-menu closes it and lights its header; Left again moves the bar" do
+    state = keys(open(:a_file), [:key_down, :key_down, :key_right, :key_left])
+    assert state.active_sub_menus == %{}
+    assert state.hovered_dropdown == {:a_file, "submenu_recent"}
+    assert keys(state, [:key_left]).active_menu == :c_view
+  end
+
+  test "Enter on a sub-menu's header opens it as Right does; Enter in it chooses the row" do
     state = keys(open(:a_file), [:key_down, :key_down])
     assert {:noop, opened} = Reducer.handle_key(state, :key_enter)
-    assert opened.active_sub_menus == %{a_file: "submenu_recent"}
-    assert opened.active_menu == :a_file
-    assert keys(opened, [:key_down]).active_sub_menus == %{}
+    assert opened == keys(state, [:key_right])
+    assert {:menu_item_clicked, "r2", closed} = Reducer.handle_key(keys(opened, [:key_down]), :key_enter)
+    assert {closed.active_menu, closed.active_sub_menus} == {nil, %{}}
+  end
+
+  test "Right on an item moves the bar" do
+    assert keys(open(:a_file), [:key_down, :key_right]).active_menu == :b_edit
   end
 
   test "Enter with nothing lit, and any key with no menu open, does nothing" do

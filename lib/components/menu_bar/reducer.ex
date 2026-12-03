@@ -319,15 +319,21 @@ defmodule ScenicWidgets.MenuBar.Reducer do
   @doc """
   A key pressed while a menu is open (Merlinex M-461, F-368).
 
-  - Down / Up light the next / previous row of the open dropdown that a
-    press would act on (an item or a sub-menu's header), wrapping round and
-    passing separators and disabled rows by. With nothing lit, Down lights
-    the first and Up the last.
-  - Right / Left open the next / previous menu of the bar, wrapping, with
-    nothing lit in it.
-  - Enter chooses the lit row as a press on it does: an item runs its action
-    and closes the menu (`{:menu_item_clicked, id, state}`), a sub-menu's
-    header opens its sub-menu. With nothing lit it does nothing.
+  The keys act on the *level* of the lit row: the open dropdown, or a
+  sub-menu opened from it (with nothing lit, the dropdown).
+
+  - Down / Up light the next / previous row of that level that a press would
+    act on (an item or a sub-menu's header), wrapping round and passing
+    separators and disabled rows by. With nothing lit, Down lights the
+    first and Up the last. Lighting a row closes the sub-menus opened from
+    its level, as the pointer moving onto an item does.
+  - Right on a sub-menu's header opens it and lights its first row; Left in
+    a sub-menu closes it and lights its header again. Anywhere else Right /
+    Left open the next / previous menu of the bar, wrapping, nothing lit.
+  - Enter chooses the lit row as a press on it does: an item closes the menu
+    (`{:menu_item_clicked, id, state}`; an item of the dropdown runs its
+    action first), a sub-menu's header opens it as Right does. With nothing
+    lit it does nothing.
 
   Returns `{:noop, state}` or `{:menu_item_clicked, item_id, state}`. With
   no menu open every key is `{:noop, state}`, unchanged.
@@ -335,8 +341,8 @@ defmodule ScenicWidgets.MenuBar.Reducer do
   def handle_key(%State{active_menu: nil} = state, _key), do: {:noop, state}
 
   def handle_key(%State{} = state, key) when key in [:key_down, :key_up] do
-    rows = lit_rows(state)
-    lit = lit_row(state)
+    {level, lit} = lit_row(state)
+    rows = level |> level_rows(state) |> Enum.map(&elem(&1, 0))
 
     case rows do
       [] ->
@@ -351,76 +357,129 @@ defmodule ScenicWidgets.MenuBar.Reducer do
             {i, :key_up} -> Enum.at(rows, rem(i - 1 + length(rows), length(rows)))
           end
 
-        {:noop, light_row(state, next)}
+        {:noop, light_row(state, level, next)}
     end
   end
 
-  def handle_key(%State{} = state, key) when key in [:key_right, :key_left] do
-    menus = Enum.map(state.menu_map, fn {menu_id, _} -> menu_id end)
-    i = Enum.find_index(menus, &(&1 == state.active_menu))
-    step = if key == :key_right, do: 1, else: -1
-    menu_id = Enum.at(menus, rem(i + step + length(menus), length(menus)))
+  def handle_key(%State{} = state, :key_right) do
+    case lit_row(state) do
+      {level, lit} when is_binary(lit) ->
+        if row_type(state, level, lit) == :sub_menu,
+          do: {:noop, enter_sub_menu(state, level, lit)},
+          else: {:noop, step_menu(state, 1)}
 
-    {:noop,
-     %{state | active_menu: menu_id, hovered_item: menu_id, hovered_dropdown: nil, active_sub_menus: %{}}}
+      _ ->
+        {:noop, step_menu(state, 1)}
+    end
+  end
+
+  def handle_key(%State{active_menu: menu_id} = state, :key_left) do
+    case lit_row(state) do
+      {^menu_id, _lit} ->
+        {:noop, step_menu(state, -1)}
+
+      {sub_menu_id, _lit} ->
+        parent = parent_level(state, sub_menu_id)
+        sub_menus = close_sub_menu_and_children(state.active_sub_menus, sub_menu_id)
+        {:noop, %{state | hovered_dropdown: {parent, sub_menu_id}, active_sub_menus: sub_menus}}
+    end
   end
 
   def handle_key(%State{} = state, :key_enter) do
     case lit_row(state) do
-      nil ->
+      {_level, nil} ->
         {:noop, state}
 
-      item_id ->
-        %{type: type} = get_in(state.dropdown_bounds, [state.active_menu, :items, item_id])
-        choose_row(state, item_id, type)
+      {level, item_id} ->
+        case row_type(state, level, item_id) do
+          :sub_menu -> {:noop, enter_sub_menu(state, level, item_id)}
+          :item -> choose_row(state, level, item_id)
+        end
     end
   end
 
   def handle_key(%State{} = state, _key), do: {:noop, state}
 
-  defp choose_row(state, item_id, :sub_menu) do
-    {:noop, %{state | active_sub_menus: Map.put(state.active_sub_menus, state.active_menu, item_id)}}
-  end
-
-  defp choose_row(state, item_id, :item) do
-    action = get_item_action(state, item_id)
-    if is_function(action, 0), do: action.()
+  defp choose_row(%State{active_menu: menu_id} = state, level, item_id) do
+    # As a press does: only an item of the dropdown itself has its action run.
+    if level == menu_id do
+      action = get_item_action(state, item_id)
+      if is_function(action, 0), do: action.()
+    end
 
     {:menu_item_clicked, item_id,
      %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}}
   end
 
-  # The row of the open dropdown that is lit, or nil (a lit row of a
-  # sub-menu is not the dropdown's).
-  defp lit_row(%State{active_menu: menu_id, hovered_dropdown: {menu_id, item_id}}), do: item_id
-  defp lit_row(%State{}), do: nil
-
-  # The open dropdown's rows a press acts on, in menu order.
-  defp lit_rows(%State{active_menu: menu_id, menu_map: menu_map, dropdown_bounds: bounds}) do
-    {_label, items} = Map.fetch!(menu_map, menu_id)
-    %{items: row_bounds} = Map.fetch!(bounds, menu_id)
-
-    items
-    |> Enum.with_index()
-    |> Enum.map(fn {item, index} -> row_id(item, index) end)
-    |> Enum.filter(fn id -> Map.fetch!(row_bounds, id).type in [:item, :sub_menu] end)
+  defp step_menu(%State{} = state, step) do
+    menus = Enum.map(state.menu_map, fn {menu_id, _} -> menu_id end)
+    i = Enum.find_index(menus, &(&1 == state.active_menu))
+    menu_id = Enum.at(menus, rem(i + step + length(menus), length(menus)))
+    %{state | active_menu: menu_id, hovered_item: menu_id, hovered_dropdown: nil, active_sub_menus: %{}}
   end
 
-  # A row's id as `State.calculate_dropdown_bounds/3` keys it.
-  defp row_id(:separator, index), do: "separator_#{index}"
-  defp row_id({:sub_menu, label, _items}, _index), do: "submenu_#{String.downcase(String.replace(label, " ", "_"))}"
-  defp row_id(item, _index) when is_tuple(item), do: elem(item, 0)
+  # Open the sub-menu `sub_menu_id` (a row of `level`) and light its first
+  # row; one with nothing to choose is opened with its header still lit.
+  defp enter_sub_menu(state, level, sub_menu_id) do
+    state = %{state | active_sub_menus: Map.put(state.active_sub_menus, level, sub_menu_id)}
 
-  # Light `item_id` in the open dropdown and close any sub-menu it had open,
-  # as the pointer moving onto an item does.
-  defp light_row(%State{active_menu: menu_id} = state, item_id) do
-    sub_menus =
-      case Map.get(state.active_sub_menus, menu_id) do
-        nil -> state.active_sub_menus
-        child -> state.active_sub_menus |> close_sub_menu_and_children(child) |> Map.delete(menu_id)
+    case level_rows(sub_menu_id, state) do
+      [] -> state
+      [{first, _} | _] -> %{state | hovered_dropdown: {sub_menu_id, first}}
+    end
+  end
+
+  # `{level, lit row}`: the level the keys act on and its lit row (nil when
+  # nothing is lit there). A lit row of a level no longer open counts as
+  # nothing lit in the dropdown.
+  defp lit_row(%State{active_menu: menu_id, hovered_dropdown: {level, item_id}} = state) do
+    if level == menu_id or level in Map.values(state.active_sub_menus),
+      do: {level, item_id},
+      else: {menu_id, nil}
+  end
+
+  defp lit_row(%State{active_menu: menu_id}), do: {menu_id, nil}
+
+  # The level a sub-menu was opened from.
+  defp parent_level(%State{active_sub_menus: sub_menus}, sub_menu_id) do
+    {parent, ^sub_menu_id} = Enum.find(sub_menus, fn {_k, v} -> v == sub_menu_id end)
+    parent
+  end
+
+  defp row_type(state, level, item_id) do
+    {^item_id, type} = level |> level_rows(state) |> List.keyfind(item_id, 0)
+    type
+  end
+
+  # The rows of a level (the dropdown `active_menu`, or a sub-menu by its id)
+  # that a press acts on, in menu order: `{id, :item | :sub_menu}`.
+  defp level_rows(level, %State{active_menu: menu_id, menu_map: menu_map} = state) do
+    items =
+      if level == menu_id do
+        {_label, items} = Map.fetch!(menu_map, menu_id)
+        items
+      else
+        find_sub_menu_items(state, level)
       end
 
-    %{state | hovered_dropdown: {menu_id, item_id}, hovered_item: menu_id, active_sub_menus: sub_menus}
+    Enum.flat_map(items, fn
+      :separator -> []
+      {_id, _label, :disabled} -> []
+      {:sub_menu, label, _items} -> [{"submenu_#{String.downcase(String.replace(label, " ", "_"))}", :sub_menu}]
+      item when is_tuple(item) -> [{elem(item, 0), :item}]
+    end)
+  end
+
+  # Light `item_id` in `level` and close the sub-menus opened from that
+  # level, as the pointer moving onto an item does.
+  defp light_row(%State{} = state, level, item_id) do
+    sub_menus =
+      case Map.get(state.active_sub_menus, level) do
+        nil -> state.active_sub_menus
+        child -> state.active_sub_menus |> close_sub_menu_and_children(child) |> Map.delete(level)
+      end
+
+    %{state | hovered_dropdown: {level, item_id}, hovered_item: state.active_menu, active_sub_menus: sub_menus}
   end
 
   @doc """
