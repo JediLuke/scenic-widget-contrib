@@ -658,8 +658,15 @@ defmodule ScenicWidgets.TextField do
   # Handle input for direct mode (original implementation)
   defp handle_direct_mode_input(input, scene) do
     state = scene.assigns.state
+    handle_direct_result(Reducer.process_input(state, input), scene, state)
+  end
 
-    case Reducer.process_input(state, input) do
+  # What a direct-mode field does with the reducer's answer, whether a key
+  # or a host's action (`{:action, :copy | :cut | :paste | …}`) produced it:
+  # the clipboard events go through the system clipboard here, so a menu's
+  # Copy, Cut and Paste behave as the chords do.
+  defp handle_direct_result(result, scene, state) do
+    case result do
       {:noop, ^state} ->
         {:noreply, scene}
 
@@ -739,15 +746,8 @@ defmodule ScenicWidgets.TextField do
         GenServer.cast(state.dispatch, {:action, [action]})
         {:noreply, scene}
       else
-        # Direct mode - process locally
-        case Reducer.process_action(state, action) do
-          {:noop, new_state} ->
-            update_scene(scene, state, new_state)
-
-          {:event, event_data, new_state} ->
-            send_parent_event(scene, event_data)
-            update_scene(scene, state, new_state)
-        end
+        # Direct mode - process locally, as a key's result is
+        handle_direct_result(Reducer.process_action(state, action), scene, state)
       end
     end
   end

@@ -709,6 +709,14 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  # Copy, cut and paste from a host's menu (Merlinex M-99): exactly what
+  # Ctrl+C, Ctrl+X and Ctrl+V do, so an Edit menu and the keys agree. The
+  # field answers with the same clipboard events; TextField's handle_put
+  # runs them through the system clipboard as it does for the chords.
+  def process_action(state, :copy), do: process_input(state, @ctrl_c)
+  def process_action(state, :cut), do: process_input(state, @ctrl_x)
+  def process_action(state, :paste), do: process_input(state, @ctrl_v)
+
   # Forget every undo and redo step. A host whose field outlives one piece of
   # work (a dialog reused for the next draft) sends this when the next one
   # starts, so Ctrl+Z cannot bring back the text of the one before (TodoMe
