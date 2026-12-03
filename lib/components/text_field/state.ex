@@ -1348,6 +1348,14 @@ defmodule ScenicWidgets.TextField.State do
     # Calculate cursor pixel position
     cursor_y = (display_line - 1) * line_height
 
+    # A row's baseline is at its top + one line height, so its descenders and
+    # the caret block's last 4 px hang below that. Keep the same half line
+    # below the caret's row as `update_scroll_content_size/1` leaves under
+    # the last row, or the last row's descenders are cut at the frame's
+    # bottom (Merlinex M-488, F-393). A one-line field centres its text and
+    # never scrolls down.
+    row_bottom_pad = if state.mode == :single_line, do: 0, else: div(line_height, 2)
+
     # Horizontal position. With wrapping on, every row fits the viewport and
     # the view never scrolls sideways — measuring the SOURCE column here used
     # to shove a wrapped document off-screen to the right whenever the cursor
@@ -1373,8 +1381,8 @@ defmodule ScenicWidgets.TextField.State do
           cursor_y
 
         # Cursor is below viewport - scroll down to show it
-        cursor_y + line_height > scroll_y + viewport_height ->
-          cursor_y + line_height - viewport_height
+        cursor_y + line_height + row_bottom_pad > scroll_y + viewport_height ->
+          cursor_y + line_height + row_bottom_pad - viewport_height
 
         # Cursor is visible vertically
         true ->
