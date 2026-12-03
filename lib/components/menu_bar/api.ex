@@ -63,9 +63,12 @@ defmodule ScenicWidgets.MenuBar.Api do
   Update the menu map (add/remove menus or items).
   """
   def update_menu_map(%State{} = state, new_menu_map) do
+    theme = State.fit_to_labels(state.theme, new_menu_map)
+
     %{state |
       menu_map: new_menu_map,
-      dropdown_bounds: State.calculate_dropdown_bounds(state.frame, new_menu_map, state.theme),
+      theme: theme,
+      dropdown_bounds: State.calculate_dropdown_bounds(state.frame, new_menu_map, theme),
       active_menu: nil,
       hovered_item: nil,
       hovered_dropdown: nil
@@ -79,10 +82,10 @@ defmodule ScenicWidgets.MenuBar.Api do
   dropdown bounds are recalculated to reflect the new dimensions.
   """
   def update_theme(%State{} = state, theme_updates) do
-    new_theme = Map.merge(state.theme, theme_updates)
+    new_theme = state.theme |> Map.merge(theme_updates) |> State.fit_to_labels(state.menu_map)
 
     # Check if any dimension-related theme properties changed
-    dimension_keys = [:menu_height, :item_width, :sub_menu_width, :item_height, :padding]
+    dimension_keys = [:menu_height, :item_width, :sub_menu_width, :item_height, :padding, :font, :font_size, :max_text_width]
     dimensions_changed? = Enum.any?(dimension_keys, &Map.has_key?(theme_updates, &1))
 
     if dimensions_changed? do

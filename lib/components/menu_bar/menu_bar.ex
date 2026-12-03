@@ -596,6 +596,8 @@ defmodule ScenicWidgets.MenuBar do
     menu_height = Map.get(state.theme, :menu_height, 40)
     item_height = Map.get(state.theme, :item_height, 30)
     item_width = Map.get(state.theme, :item_width, 150)
+    # Dropdown rows are as wide as the drawn dropdown (M-449: fitted to labels)
+    dropdown_width = Map.get(state.theme, :sub_menu_width, 150)
     dropdown_padding = Map.get(state.theme, :padding, 5)
 
     # Only register if semantic tables are available
@@ -629,15 +631,15 @@ defmodule ScenicWidgets.MenuBar do
           case item do
             {item_id, item_label} when is_binary(item_id) and is_binary(item_label) ->
               register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
-                offset_x + local_x, item_y, item_width, item_height)
+                offset_x + local_x, item_y, dropdown_width, item_height)
 
             {item_id, item_label, :disabled} when is_binary(item_id) and is_binary(item_label) ->
               register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
-                offset_x + local_x, item_y, item_width, item_height, false)
+                offset_x + local_x, item_y, dropdown_width, item_height, false)
 
             {item_id, item_label, _action} when is_binary(item_id) and is_binary(item_label) ->
               register_menu_item(viewport, scene_name, item_id, item_label, menu_label,
-                offset_x + local_x, item_y, item_width, item_height)
+                offset_x + local_x, item_y, dropdown_width, item_height)
 
             {:sub_menu, _sub_label, _sub_items} ->
               # TODO: Register sub-menu items recursively

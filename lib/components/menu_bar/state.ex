@@ -49,7 +49,10 @@ defmodule ScenicWidgets.MenuBar.State do
   """
   def new(data) do
     # Merge default theme with provided theme
-    theme = Map.merge(@default_theme, Map.get(data, :theme, %{}))
+    theme =
+      @default_theme
+      |> Map.merge(Map.get(data, :theme, %{}))
+      |> fit_to_labels(data.menu_map)
 
     %__MODULE__{
       frame: data.frame,
@@ -64,6 +67,47 @@ defmodule ScenicWidgets.MenuBar.State do
     }
   end
   
+  @doc """
+  Widen the dropdowns to their widest label (Merlinex M-449, F-359).
+
+  Every dropdown and sub-menu is `sub_menu_width` wide, and a label is cut
+  at `max_text_width`. Both are floors: when a label (in any dropdown or
+  sub-menu) is wider than `max_text_width`, both grow by the same amount,
+  so no label is cut and `sub_menu_width` keeps its room for the
+  sub-menu arrow (2 × padding on the left, 30 px on the right).
+  """
+  def fit_to_labels(theme, menu_map) do
+    widest =
+      menu_map
+      |> Enum.flat_map(fn {_menu_id, {_label, items}} -> dropdown_labels(items) end)
+      |> Enum.map(&label_width(&1, theme))
+      |> Enum.max(fn -> 0 end)
+
+    sub_menu_width = max(theme.sub_menu_width, ceil(widest) + 2 * theme.padding + 30)
+    max_text_width = max(theme.max_text_width, ceil(widest))
+
+    %{theme | sub_menu_width: sub_menu_width, max_text_width: max_text_width}
+  end
+
+  defp dropdown_labels(items) do
+    Enum.flat_map(items, fn
+      :separator -> []
+      {:sub_menu, label, sub_items} -> [label | dropdown_labels(sub_items)]
+      {_item_id, label, _action} -> [label]
+      {_item_id, label} -> [label]
+    end)
+  end
+
+  defp label_width(label, theme) do
+    {:ok, width} =
+      ScenicWidgets.MenuBar.TextHelper.measure_text(label,
+        font: theme.font,
+        font_size: theme.font_size
+      )
+
+    width
+  end
+
   @doc """
   Calculate and cache the bounds for all dropdown menus.
   This allows us to pre-render them and just toggle visibility.
