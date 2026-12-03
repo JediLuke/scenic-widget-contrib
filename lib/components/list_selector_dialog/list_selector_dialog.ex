@@ -154,6 +154,20 @@ defmodule ScenicWidgets.ListSelectorDialog do
     {:noreply, update_and_render(scene, state)}
   end
 
+  # Home, End, PageUp and PageDown walk a long list as the sidebar's SideNav
+  # does (Merlinex M-242, F-178).
+  @page_keys %{
+    key_home: :select_first,
+    key_end: :select_last,
+    key_pageup: :select_page_up,
+    key_pagedown: :select_page_down
+  }
+
+  def handle_input({:key, {key, 1, _}}, _context, scene) when is_map_key(@page_keys, key) do
+    state = apply(State, Map.fetch!(@page_keys, key), [scene.assigns.state])
+    {:noreply, update_and_render(scene, state)}
+  end
+
   # ─────────────────────────────────────────────────────────────
   # Mouse Input
   # ─────────────────────────────────────────────────────────────

@@ -205,6 +205,50 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   end
 
   @doc """
+  Selects the first row (Home), scrolling to it.
+  """
+  def select_first(%__MODULE__{} = state) do
+    state |> set_selected(0) |> scroll_to_selected()
+  end
+
+  @doc """
+  Selects the last row (End), scrolling to it.
+  """
+  def select_last(%__MODULE__{items: items} = state) do
+    state |> set_selected(length(items) - 1) |> scroll_to_selected()
+  end
+
+  @doc """
+  How many rows a page key moves: the rows one list height draws whole, at
+  least one.
+  """
+  def page_rows(%__MODULE__{dimensions: dims}) do
+    max(1, div(dims.list_height - 2 * dims.list_padding, dims.item_height))
+  end
+
+  @doc """
+  Moves the selection one page down (PageDown), as SideNav's page keys do
+  (Merlinex M-242, F-178). With nothing selected it counts from the first row.
+  """
+  def select_page_down(%__MODULE__{selected_index: nil} = state) do
+    select_page_down(%{state | selected_index: 0})
+  end
+
+  def select_page_down(%__MODULE__{selected_index: idx} = state) do
+    state |> set_selected(idx + page_rows(state)) |> scroll_to_selected()
+  end
+
+  @doc """
+  Moves the selection one page up (PageUp), stopping at the first row. With
+  nothing selected it selects the first row.
+  """
+  def select_page_up(%__MODULE__{selected_index: nil} = state), do: select_first(state)
+
+  def select_page_up(%__MODULE__{selected_index: idx} = state) do
+    state |> set_selected(idx - page_rows(state)) |> scroll_to_selected()
+  end
+
+  @doc """
   Scrolls the list the least it takes to draw the selected row whole, so the
   keys never move the selection onto a row the user cannot see (Merlinex
   M-119, F-079). When the list moves, the hover is dropped: the row under a
