@@ -82,6 +82,11 @@ defmodule ScenicWidgets.TextField.State do
     # a host that scrolls the field can keep the caret in view (the
     # `report_caret:` option, Merlinex M-53)
     :report_caret,
+    # A single-line field that is not focused draws its text from the start,
+    # cut with "…" where it no longer fits, instead of wherever the editor
+    # last scrolled it (`ellipsis:` option, Merlinex M-37). Focus draws the
+    # whole line again, scrolled to the caret.
+    :ellipsis,
     # Take a press only where the hit test gives it to this field
     :hit_test_press,
     # Right-click menu anchored in the line-number gutter.
@@ -322,6 +327,7 @@ defmodule ScenicWidgets.TextField.State do
       click_shield: Map.get(data, :click_shield, false),
       key_shield: Map.get(data, :key_shield, false),
       report_caret: Map.get(data, :report_caret, false),
+      ellipsis: Map.get(data, :ellipsis, false),
       hit_test_press: Map.get(data, :hit_test_press, false),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
@@ -835,6 +841,33 @@ defmodule ScenicWidgets.TextField.State do
 
   def char_width(%__MODULE__{font: %{name: name}}, _char) do
     raise "FontMetrics not available for font #{inspect(name)}. TextField requires font metrics for accurate cursor positioning. Ensure the font has a corresponding .metrics file."
+  end
+
+  @doc """
+  Whether the field draws its line cut with "…" from the start (`ellipsis:`):
+  a single-line field asked for it, while it is not focused.
+  """
+  def cut?(%__MODULE__{mode: :single_line, ellipsis: true, focused: false}), do: true
+  def cut?(%__MODULE__{}), do: false
+
+  @doc """
+  `text` as it fits in `room` pixels: whole when it fits, otherwise the
+  longest start of it that fits with "…" after it.
+  """
+  def fit_with_ellipsis(%__MODULE__{} = state, text, room) do
+    if string_width(state, text) <= room do
+      text
+    else
+      room = room - string_width(state, "…")
+
+      text
+      |> String.graphemes()
+      |> Enum.reduce_while("", fn g, acc ->
+        next = acc <> g
+        if string_width(state, next) <= room, do: {:cont, next}, else: {:halt, acc}
+      end)
+      |> Kernel.<>("…")
+    end
   end
 
   @doc """

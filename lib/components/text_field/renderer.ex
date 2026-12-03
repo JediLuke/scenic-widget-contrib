@@ -144,6 +144,7 @@ defmodule ScenicWidgets.TextField.Renderer do
         |> update_gutter_scroll(old_state, new_state)
         |> update_content_scroll(old_state, new_state)
         |> update_lines_if_changed(old_state, new_state)
+        |> update_cut_if_changed(old_state, new_state)
         |> update_placeholder_if_changed(old_state, new_state)
         |> update_highlights_if_changed(old_state, new_state)
         |> update_semantic_if_changed(old_state, new_state)
@@ -463,7 +464,7 @@ defmodule ScenicWidgets.TextField.Renderer do
             |> render_cursor(state, text_padding, line_height, text_y_offset)
           end,
           id: :text_content,
-          translate: {-scroll.offset_x, -scroll.offset_y}
+          translate: {-content_offset_x(state, scroll), -scroll.offset_y}
         )
         # Render scrollbars INSIDE content_group, after text, so they're on top
         |> render_scrollbars_in_content(state, content_width, frame_height)
@@ -758,6 +759,7 @@ defmodule ScenicWidgets.TextField.Renderer do
           # Scenic renders leading spaces as zero-width, so we position explicitly
           {indent_width, content} = State.expand_tabs_with_indent(state, line_text)
           line_x = x_offset + indent_width
+          content = cut_line(state, content, line_x)
 
           Primitives.text(
             g,
@@ -773,6 +775,16 @@ defmodule ScenicWidgets.TextField.Renderer do
           )
       end
     end)
+  end
+
+  # An `ellipsis:` field out of focus ends its line in "…" where it meets the
+  # frame's right edge, less the same padding as on the left.
+  defp cut_line(%State{} = state, content, line_x) do
+    if State.cut?(state) do
+      State.fit_with_ellipsis(state, content, state.frame.size.width - line_x - 10)
+    else
+      content
+    end
   end
 
   # ===== HIGHLIGHTED ROWS =====
@@ -1420,22 +1432,40 @@ defmodule ScenicWidgets.TextField.Renderer do
     old_state.render_window != new_state.render_window
   end
 
-  defp translate_content_scroll(graph, %State{scroll: old_scroll}, %State{scroll: new_scroll})
-       when old_scroll.offset_x != new_scroll.offset_x or
-              old_scroll.offset_y != new_scroll.offset_y do
-    # No rescue here: if :text_content can't be modified the view silently
-    # stops following the scroll state (the "state scrolls, pixels don't"
-    # bug class) — crash loudly instead so the cause is visible.
-    Graph.modify(graph, :text_content, fn primitive ->
-      Scenic.Primitive.put_style(
-        primitive,
-        :translate,
-        {-new_scroll.offset_x, -new_scroll.offset_y}
-      )
-    end)
+  defp translate_content_scroll(graph, %State{scroll: old_scroll} = old_state, %State{scroll: new_scroll} = new_state) do
+    old_x = content_offset_x(old_state, old_scroll)
+    new_x = content_offset_x(new_state, new_scroll)
+
+    if old_x != new_x or old_scroll.offset_y != new_scroll.offset_y do
+      # No rescue here: if :text_content can't be modified the view silently
+      # stops following the scroll state (the "state scrolls, pixels don't"
+      # bug class) — crash loudly instead so the cause is visible.
+      Graph.modify(graph, :text_content, fn primitive ->
+        Scenic.Primitive.put_style(primitive, :translate, {-new_x, -new_scroll.offset_y})
+      end)
+    else
+      graph
+    end
   end
 
-  defp translate_content_scroll(graph, _old_state, _new_state), do: graph
+  # A cut field (`State.cut?/1`) draws its line from the start whatever the
+  # editor last scrolled to; the scroll itself is kept for when focus returns.
+  defp content_offset_x(%State{} = state, scroll) do
+    if State.cut?(state), do: 0, else: scroll.offset_x
+  end
+
+  # Focus coming or going on an `ellipsis:` field swaps the whole line for the
+  # cut one (or back), and a cut line whose text or frame changed is cut again.
+  defp update_cut_if_changed(graph, old_state, new_state) do
+    cut_now = State.cut?(new_state)
+
+    if State.cut?(old_state) != cut_now or
+         (cut_now and (old_state.lines != new_state.lines or old_state.frame != new_state.frame)) do
+      rebuild_content_area(graph, new_state)
+    else
+      graph
+    end
+  end
 
   # Rebuild the entire content area when line count increases
   # This is needed because we can't add new primitives to existing groups

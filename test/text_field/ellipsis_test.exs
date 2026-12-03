@@ -1,0 +1,89 @@
+defmodule ScenicWidgets.TextField.EllipsisTest do
+  # Merlinex M-37: a single-line field asked for `ellipsis: true` draws its
+  # line from the start, cut with "…", whenever it is not focused, whatever the
+  # editor last scrolled to; focus draws the whole line again.
+  use ExUnit.Case, async: true
+
+  alias Scenic.Graph
+  alias ScenicWidgets.TextField.{Renderer, State}
+  alias Widgex.Frame
+
+  @long "Supercalifragilisticexpialidocious " <> String.duplicate("and a title that runs on ", 8) <> "END"
+
+  defp state(opts) do
+    State.new(
+      Map.merge(
+        %{
+          id: :title,
+          frame: Frame.new(pin: {0, 0}, size: {300, 28}),
+          initial_text: @long,
+          mode: :single_line,
+          font: %{
+            name: :ibm_plex_mono,
+            size: 18,
+            path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+          }
+        },
+        opts
+      )
+    )
+    |> Renderer.prepare_display_cache()
+  end
+
+  defp drawn(graph) do
+    [prim] = Graph.get(graph, {:text_line, 1})
+    prim.data
+  end
+
+  defp content_x(graph) do
+    [group] = Graph.get(graph, :text_content)
+    {x, _y} = Scenic.Primitive.get_transform(group, :translate)
+    x
+  end
+
+  defp scrolled_to_end(state), do: %{state | scroll: %{state.scroll | offset_x: 900}}
+
+  test "out of focus, the line starts at its start and ends in an ellipsis that fits" do
+    s = state(%{ellipsis: true}) |> scrolled_to_end()
+    graph = Renderer.initial_render(Graph.build(), s)
+    text = drawn(graph)
+
+    assert String.starts_with?(text, "Supercal")
+    assert String.ends_with?(text, "…")
+    assert State.string_width(s, text) <= 300 - 20
+    assert content_x(graph) == 0
+  end
+
+  test "a line that fits is drawn whole, with no ellipsis" do
+    s = state(%{ellipsis: true, initial_text: "Short title"})
+    assert drawn(Renderer.initial_render(Graph.build(), s)) == "Short title"
+  end
+
+  test "focused, the whole line is drawn at the editor's scroll" do
+    s = state(%{ellipsis: true, focused: true}) |> scrolled_to_end()
+    graph = Renderer.initial_render(Graph.build(), s)
+    assert drawn(graph) == @long
+    assert content_x(graph) == -900
+  end
+
+  test "losing focus redraws the line cut; gaining it draws it whole again" do
+    focused = state(%{ellipsis: true, focused: true}) |> scrolled_to_end()
+    graph = Renderer.initial_render(Graph.build(), focused)
+
+    blurred = State.blur(focused)
+    graph = Renderer.update_render(graph, focused, blurred)
+    assert String.ends_with?(drawn(graph), "…")
+    assert content_x(graph) == 0
+
+    graph = Renderer.update_render(graph, blurred, State.focus(blurred))
+    assert drawn(graph) == @long
+    assert content_x(graph) == -900
+  end
+
+  test "without the option a field is drawn as before" do
+    s = state(%{}) |> scrolled_to_end()
+    graph = Renderer.initial_render(Graph.build(), s)
+    assert drawn(graph) == @long
+    assert content_x(graph) == -900
+  end
+end
