@@ -307,6 +307,23 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  # PageDown / PageUp move the caret a visible page down or up in a
+  # multi-line field, keeping its column, and scroll to keep it in view;
+  # Shift extends the selection by a page (Merlinex M-590, F-488). A page is
+  # the rows the frame shows less one, so the last row seen stays on screen;
+  # it moves by display rows, as Up/Down do, so a wrapped line counts by its
+  # rows. A one-line field leaves them alone.
+  def process_input(%State{focused: true, mode: :multi_line} = state, {:key, {key, key_state, mods}})
+      when key in [:key_pagedown, :key_pageup] and key_state > 0 and mods in [[], [:shift]] do
+    direction = if key == :key_pagedown, do: :page_down, else: :page_up
+
+    if :shift in mods do
+      {:noop, move_cursor_with_selection(state, direction)}
+    else
+      {:noop, move_cursor(state, direction) |> clear_selection()}
+    end
+  end
+
   # Home/End keys
   def process_input(%State{focused: true} = state, @home_key) do
     {:noop, state |> move_cursor(:line_start) |> clear_selection()}
@@ -1759,6 +1776,8 @@ defmodule ScenicWidgets.TextField.Reducer do
   # unreachable. This is the same lesson applied to the cursor itself.
   defp move_cursor(%State{} = state, :up), do: move_display_row(state, -1)
   defp move_cursor(%State{} = state, :down), do: move_display_row(state, 1)
+  defp move_cursor(%State{} = state, :page_down), do: move_page(state, :down)
+  defp move_cursor(%State{} = state, :page_up), do: move_page(state, :up)
 
   defp move_display_row(%State{cursor: {line, col}, lines: lines} = state, step) do
     if display_equals_source?(state) do
@@ -1779,6 +1798,23 @@ defmodule ScenicWidgets.TextField.Reducer do
     else
       move_display_row_wrapped(state, step)
     end
+  end
+
+  # One page is one display row at a time, page_rows/1 times: the same goal
+  # column and wrapping rules as Up/Down. On the first or last row already,
+  # the caret goes to the start or end of the text, as a browser textarea's.
+  defp move_page(%State{} = state, direction) do
+    moved = Enum.reduce(1..page_rows(state), state, fn _, acc -> move_cursor(acc, direction) end)
+
+    cond do
+      moved.cursor != state.cursor -> moved
+      direction == :down -> move_cursor(moved, :doc_end)
+      true -> move_cursor(moved, :doc_start)
+    end
+  end
+
+  defp page_rows(%State{frame: frame} = state) do
+    max(trunc(frame.size.height / State.line_height(state)) - 1, 1)
   end
 
   defp move_display_row_wrapped(%State{cursor: cursor} = state, step) do
