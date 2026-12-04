@@ -1088,7 +1088,35 @@ defmodule ScenicWidgets.TextField.State do
     %{state | line_number_width: gutter_width(state.show_line_numbers, state.lines, state.font)}
   end
 
-  def click_to_cursor(%__MODULE__{scroll: scroll} = state, {click_x, click_y}) do
+  def click_to_cursor(%__MODULE__{} = state, pos) do
+    case click_point(state, pos) do
+      {:row, display} -> ScenicWidgets.TextField.Renderer.display_to_source_cursor(state, display)
+      {:past_end, cursor} -> cursor
+    end
+  end
+
+  @doc """
+  The `goal_display_col` a press at `pos` leaves: the cursor it lands on
+  with the display row and column that were pressed, so the caret is drawn
+  on the row the user clicked. At a break with no space (a word wrapped by
+  character) one source position is both the end of a row and the start of
+  the next; a press at the next row's start is drawn there, as Home draws
+  it (Merlinex M-612, F-508; `Renderer.caret_display_cursor/1`). Nil for a
+  press below the last row, which goes to the end of the text.
+  """
+  def click_goal(%__MODULE__{} = state, pos) do
+    case click_point(state, pos) do
+      {:row, display} ->
+        {ScenicWidgets.TextField.Renderer.display_to_source_cursor(state, display), display}
+
+      {:past_end, _cursor} ->
+        nil
+    end
+  end
+
+  # Where a press lands: `{:row, {display_row, display_col}}` on a drawn row,
+  # or `{:past_end, cursor}` below the last one.
+  defp click_point(%__MODULE__{scroll: scroll} = state, {click_x, click_y}) do
     line_height = line_height(state)
     # Same as in renderer
     text_padding = 10
@@ -1114,7 +1142,7 @@ defmodule ScenicWidgets.TextField.State do
       # lower half of a box taller than the font is still on that row, and
       # used to read row 2 as "" and land at column 1.
       state.mode == :single_line ->
-        cursor_on_display_row(state, 1, content_x)
+        {:row, display_point(state, 1, content_x)}
 
       # Below the last row of a multi-line box (the empty part of a box much
       # taller than its text): the caret goes to the end of the text, as in
@@ -1122,26 +1150,21 @@ defmodule ScenicWidgets.TextField.State do
       # last row and splice the typing in front of it.
       display_line > row_count ->
         last_line = max(length(state.lines), 1)
-        {last_line, String.length(Enum.at(state.lines, last_line - 1, "")) + 1}
+        {:past_end, {last_line, String.length(Enum.at(state.lines, last_line - 1, "")) + 1}}
 
       true ->
-        cursor_on_display_row(state, display_line, content_x)
+        {:row, display_point(state, display_line, content_x)}
     end
   end
 
-  defp cursor_on_display_row(state, display_line, content_x) do
+  defp display_point(state, display_line, content_x) do
     # X is measured against the row that was actually clicked, which under word
     # wrap is a segment of a source line rather than the whole of it. Measuring
     # against the source line from its first character put every click on the
     # second visual row of a wrapped line at the column it would have had on
     # the first.
     display_text = ScenicWidgets.TextField.Renderer.display_row_text(state, display_line)
-    display_col = x_to_column(state, display_text, content_x)
-
-    ScenicWidgets.TextField.Renderer.display_to_source_cursor(
-      state,
-      {display_line, display_col}
-    )
+    {display_line, x_to_column(state, display_text, content_x)}
   end
 
   # Convert an X coordinate to a column position within a line of text

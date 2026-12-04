@@ -104,4 +104,43 @@ defmodule ScenicWidgets.TextField.WrapCaretAffinityTest do
 
     assert Renderer.caret_display_cursor(wider) == {rows, 1}
   end
+
+  # A press at the left edge of display row `row` (the field's local space:
+  # the text starts 10 px in; rows are drawn 4 px down).
+  defp press_row_start(state, row), do: press(state, row, 10)
+
+  defp press(state, row, x) do
+    y = (row - 1) * State.line_height(state) + 4 + div(State.line_height(state), 2)
+    pressed = Reducer.process_input(state, {:cursor_button, {:btn_left, 1, [], {x, y}}}) |> elem_state()
+    Reducer.process_input(pressed, {:cursor_button, {:btn_left, 0, [], {x, y}}}) |> elem_state()
+  end
+
+  defp elem_state(result), do: elem(result, tuple_size(result) - 1)
+
+  test "a click at a character-wrapped row's start draws the caret there" do
+    # Merlinex M-612, F-508: the click put the cursor right but the caret
+    # was drawn at the end of the row above.
+    {state, rows} = at_last_row_end()
+    clicked = press_row_start(state, rows)
+
+    assert clicked.cursor == key(state, :key_home).cursor
+    assert Renderer.caret_display_cursor(clicked) == {rows, 1}
+  end
+
+  test "a click into an unfocused field at a character-wrapped row's start draws it there" do
+    {state, rows} = at_last_row_end()
+    clicked = press_row_start(%{state | focused: false}, rows)
+
+    assert clicked.focused
+    assert Renderer.caret_display_cursor(clicked) == {rows, 1}
+  end
+
+  test "a click at the row above's end still draws the caret at that end" do
+    {state, rows} = at_last_row_end()
+    above = rows - 1
+    row_text = Renderer.display_row_text(state, above)
+    clicked = press(state, above, 415)
+
+    assert Renderer.caret_display_cursor(clicked) == {above, String.length(row_text) + 1}
+  end
 end

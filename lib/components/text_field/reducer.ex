@@ -608,7 +608,10 @@ defmodule ScenicWidgets.TextField.Reducer do
       {:noop, state}
     else
       selection = if head == anchor, do: nil, else: {anchor, head}
-      {:noop, State.ensure_cursor_visible(%{state | cursor: head, selection: selection})}
+      goal = State.click_goal(state, pos)
+
+      {:noop,
+       State.ensure_cursor_visible(%{state | cursor: head, selection: selection, goal_display_col: goal})}
     end
   end
 
@@ -701,6 +704,7 @@ defmodule ScenicWidgets.TextField.Reducer do
         | focused: true,
           focus_time: now,
           cursor: {line, col},
+          goal_display_col: State.click_goal(state, pos),
           selection: nil,
           text_drag: true,
           text_drag_start: {line, col},
@@ -777,6 +781,7 @@ defmodule ScenicWidgets.TextField.Reducer do
             %{
               state
               | cursor: {line, col},
+                goal_display_col: State.click_goal(state, pos),
                 selection: nil,
                 text_drag: true,
                 text_drag_start: {line, col},
