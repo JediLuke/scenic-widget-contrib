@@ -85,4 +85,23 @@ defmodule ScenicWidgets.TextField.WrapCaretAffinityTest do
     assert Renderer.caret_display_cursor(typed) == Renderer.source_to_display_cursor(typed, typed.cursor)
     assert {^rows, _} = Renderer.caret_display_cursor(typed)
   end
+
+  test "a remembered row whose start is no longer the cursor is not trusted" do
+    # A reflow (a resize) with the cursor unmoved can leave the remembered
+    # row stale: the caret then stays where the mapping puts it.
+    {state, _rows} = at_last_row_end()
+    {row, col} = mapped = Renderer.source_to_display_cursor(state, state.cursor)
+    assert col > 1, "the cursor must sit inside its row, not at a break"
+    stale = %{state | goal_display_col: {state.cursor, {row + 1, 1}}}
+
+    assert Renderer.caret_display_cursor(stale) == mapped
+  end
+
+  test "Home's row stays drawn while a resize keeps the break where it was" do
+    {state, rows} = at_last_row_end()
+    home = key(state, :key_home)
+    wider = %{home | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {421, 400}})}
+
+    assert Renderer.caret_display_cursor(wider) == {rows, 1}
+  end
 end

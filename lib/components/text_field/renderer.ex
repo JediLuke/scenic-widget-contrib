@@ -2079,15 +2079,22 @@ defmodule ScenicWidgets.TextField.Renderer do
   the mapping picks the earlier row. Home, Up and Down remember the row they
   landed on with the cursor (`goal_display_col`); when that is the next row,
   the caret is drawn at its start, where the next character goes (Merlinex
-  M-604, F-500). Anything else that moves the cursor leaves the remembered
-  cursor behind, and the mapping's answer stands.
+  M-604, F-500), provided that row's start still is the cursor (a reflow
+  since, a resize say, may have moved the break). Anything else that moves
+  the cursor leaves the remembered cursor behind, and the mapping's answer
+  stands.
   """
   def caret_display_cursor(%State{cursor: cursor} = state) do
     {row, _col} = mapped = source_to_display_cursor(state, cursor)
 
     case state.goal_display_col do
-      {^cursor, {remembered_row, _goal}} when remembered_row == row + 1 -> {remembered_row, 1}
-      _ -> mapped
+      {^cursor, {remembered_row, _goal}} when remembered_row == row + 1 ->
+        if display_to_source_cursor(state, {remembered_row, 1}) == cursor,
+          do: {remembered_row, 1},
+          else: mapped
+
+      _ ->
+        mapped
     end
   end
 
