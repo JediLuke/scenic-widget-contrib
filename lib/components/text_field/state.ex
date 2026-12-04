@@ -65,6 +65,8 @@ defmodule ScenicWidgets.TextField.State do
     :tab_width,
     # %{name: atom, size: int, metrics: FontMetrics | nil}
     :font,
+    # Pixels from one row's baseline to the next (default: the font size)
+    :line_height,
     # %{text:, background:, cursor:, line_numbers:, border:, focused_border:}
     :colors,
     # Which edges get the 1px border line (default all four)
@@ -305,10 +307,11 @@ defmodule ScenicWidgets.TextField.State do
     # Calculate initial content size
     # For wrapped modes, content_height depends on display line count, not source line count
     content_width = calculate_content_width(lines, font, content_frame, wrap_mode)
-    content_height = calculate_content_height(lines, font, content_frame, wrap_mode)
+    line_height = Map.get(data, :line_height, font.size)
+    content_height = calculate_content_height(lines, font, line_height, content_frame, wrap_mode)
 
     viewport_buffer_lines = Map.get(data, :viewport_buffer_lines, 96)
-    max_visible_lines = calculate_max_lines(frame, font)
+    max_visible_lines = calculate_max_lines(frame, line_height)
 
     %__MODULE__{
       frame: frame,
@@ -336,6 +339,7 @@ defmodule ScenicWidgets.TextField.State do
       line_number_width: line_number_width,
       tab_width: Map.get(data, :tab_width, 4),
       font: font,
+      line_height: line_height,
       colors: Map.get(data, :colors) || default_colors(),
       # A one-line field embedded in a pane has no room for a caption beside
       # it, so it says what it is for itself.
@@ -469,7 +473,7 @@ defmodule ScenicWidgets.TextField.State do
 
   # Calculate the pixel offset to show a given source line at the top
   defp calculate_line_offset(state, target_line, content_frame) do
-    line_height = state.font.size
+    line_height = line_height(state)
 
     case state.wrap_mode do
       :none ->
@@ -493,8 +497,7 @@ defmodule ScenicWidgets.TextField.State do
     end
   end
 
-  defp calculate_content_height(lines, font, frame, wrap_mode) do
-    line_height = font.size
+  defp calculate_content_height(lines, font, line_height, frame, wrap_mode) do
     # Add half line height of bottom padding so last line isn't jammed against frame edge
     bottom_padding = div(line_height, 2)
 
@@ -671,8 +674,7 @@ defmodule ScenicWidgets.TextField.State do
   def color(%__MODULE__{colors: colors}, key) when is_map(colors),
     do: Map.get(colors, key) || Map.fetch!(@default_colors, key)
 
-  defp calculate_max_lines(frame, font) do
-    line_height = font.size
+  defp calculate_max_lines(frame, line_height) do
     trunc(frame.size.height / line_height)
   end
 
@@ -1038,11 +1040,13 @@ defmodule ScenicWidgets.TextField.State do
     }
   end
 
-  def line_height(%__MODULE__{font: %{size: size}}) do
-    # Use font size as line height
-    # Could be enhanced with FontMetrics.ascent + descent if needed
-    size
-  end
+  # The `:line_height` option (pixels between baselines) when the host gave
+  # one; otherwise the font size, as before the option existed. A state built
+  # by hand (`%State{}`) has no line height and takes the font size.
+  def line_height(%__MODULE__{line_height: line_height}) when is_integer(line_height),
+    do: line_height
+
+  def line_height(%__MODULE__{font: %{size: size}}), do: size
 
   @doc """
   Convert a click position (x, y) relative to the component frame to cursor position (line, col).
