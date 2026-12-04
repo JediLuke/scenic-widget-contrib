@@ -531,10 +531,20 @@ defmodule ScenicWidgets.TextField do
     end
   end
 
-  defp normalize_modifiers({:key, {key, action, mods}}),
-    do: {:key, {key, action, ScenicWidgets.PrimaryModifier.normalize(mods)}}
+  # The lock keys change which character a key types, never what a chord
+  # means: scenic_driver_local adds `:caps_lock` (and on GLFW with lock-key
+  # mods, `:num_lock`) to every key's modifiers while the lock is on, and every
+  # key clause below matches its modifiers exactly, so Ctrl+C with Caps Lock on
+  # used to match nothing (Merlinex M-537, F-440). They are dropped here, at the
+  # door, as SideNav's `plain_key?/1` does. Codepoints keep them: the driver
+  # has already applied them to the character.
+  @lock_keys [:caps_lock, :num_lock]
 
-  defp normalize_modifiers(input), do: input
+  @doc false
+  def normalize_modifiers({:key, {key, action, mods}}),
+    do: {:key, {key, action, ScenicWidgets.PrimaryModifier.normalize(mods -- @lock_keys)}}
+
+  def normalize_modifiers(input), do: input
 
   # The field requests every press, so it hears presses meant for whatever is
   # drawn over it. With `hit_test_press: true` a press whose context is not the
