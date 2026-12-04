@@ -185,6 +185,10 @@ defmodule ScenicWidgets.TextField.State do
     :text_drag,
     # {line, col} where text drag started
     :text_drag_start,
+    # {{line, start_col}, {line, end_col}} of the word a double-click
+    # selected while its press is held: the drag then extends by whole
+    # words from it (Merlinex M-530); nil for a drag by characters
+    :text_drag_word,
 
     # Double-click detection
     # System.monotonic_time(:millisecond) of last click

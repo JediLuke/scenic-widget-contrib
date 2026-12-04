@@ -541,7 +541,30 @@ defmodule ScenicWidgets.TextField.Reducer do
   # anchor, and the release ends it. Every requested input reaches the field
   # (request_input is not positional), so the release arrives wherever it is.
   def process_input(%State{text_drag: true} = state, {:cursor_button, {:btn_left, 0, _, _pos}}) do
-    {:noop, %{state | text_drag: nil, text_drag_start: nil}}
+    {:noop, %{state | text_drag: nil, text_drag_start: nil, text_drag_word: nil}}
+  end
+
+  # A drag after a double-click (its second press held) extends by whole
+  # words, as GTK and browsers do: from the double-clicked word to the word
+  # under the pointer, either way (Merlinex M-530).
+  def process_input(
+        %State{text_drag: true, text_drag_word: {word_start, word_end}} = state,
+        {:cursor_pos, pos}
+      ) do
+    head = State.click_to_cursor(state, pos)
+
+    {anchor, head} =
+      cond do
+        head > word_end -> {word_start, word_edge(state, head, :end)}
+        head < word_start -> {word_end, word_edge(state, head, :start)}
+        true -> {word_start, word_end}
+      end
+
+    if {anchor, head} == state.selection do
+      {:noop, state}
+    else
+      {:noop, State.ensure_cursor_visible(%{state | cursor: head, selection: {anchor, head}})}
+    end
   end
 
   def process_input(
@@ -556,6 +579,16 @@ defmodule ScenicWidgets.TextField.Reducer do
     else
       selection = if head == anchor, do: nil, else: {anchor, head}
       {:noop, State.ensure_cursor_visible(%{state | cursor: head, selection: selection})}
+    end
+  end
+
+  # The end (or start) of the word at a point, or the point itself where no
+  # word is (a space, punctuation, an empty line).
+  defp word_edge(state, {line, _col} = point, edge) do
+    case State.word_boundaries_at(state, point) do
+      {start_col, _end_col} when edge == :start -> {line, start_col}
+      {_start_col, end_col} when edge == :end -> {line, end_col}
+      nil -> point
     end
   end
 
@@ -607,6 +640,7 @@ defmodule ScenicWidgets.TextField.Reducer do
           selection: if(head == anchor, do: nil, else: {anchor, head}),
           text_drag: true,
           text_drag_start: anchor,
+          text_drag_word: nil,
           last_click_time: nil,
           last_click_pos: nil,
           last_click_selected: nil
@@ -640,6 +674,7 @@ defmodule ScenicWidgets.TextField.Reducer do
           selection: nil,
           text_drag: true,
           text_drag_start: {line, col},
+          text_drag_word: nil,
           last_click_time: now,
           last_click_pos: {line, col}
       }
@@ -687,6 +722,7 @@ defmodule ScenicWidgets.TextField.Reducer do
                 selection: {{line, 1}, {line, line_end}},
                 text_drag: nil,
                 text_drag_start: nil,
+                text_drag_word: nil,
                 last_click_time: nil,
                 last_click_pos: nil,
                 last_click_selected: nil
@@ -699,8 +735,9 @@ defmodule ScenicWidgets.TextField.Reducer do
               state
               | cursor: {line, end_col},
                 selection: {{line, start_col}, {line, end_col}},
-                text_drag: nil,
-                text_drag_start: nil,
+                text_drag: true,
+                text_drag_start: {line, start_col},
+                text_drag_word: {{line, start_col}, {line, end_col}},
                 last_click_time: now,
                 last_click_pos: {line, col},
                 last_click_selected: :double
@@ -713,6 +750,7 @@ defmodule ScenicWidgets.TextField.Reducer do
                 selection: nil,
                 text_drag: true,
                 text_drag_start: {line, col},
+                text_drag_word: nil,
                 last_click_time: now,
                 last_click_pos: {line, col},
                 last_click_selected: if(double_click?, do: :double)

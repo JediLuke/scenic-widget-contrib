@@ -135,6 +135,58 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
     end
   end
 
+  describe "a double-click and drag (Merlinex M-530)" do
+    # "A small fixture for QA. Start at the top": small is 3..7, fixture
+    # 9..15, for 17..19, QA 21..22, Start 25..29.
+    defp double_press(state, pos), do: state |> press(pos) |> release(pos) |> press(pos)
+
+    test "extends the selection by whole words to the word under the pointer" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> double_press(at(state, 5)) |> move(at(state, 18))
+      assert copy(state) == "small fixture for"
+
+      state = state |> move(at(state, 22)) |> release(at(state, 22))
+      assert copy(state) == "small fixture for QA"
+    end
+
+    test "backwards extends from the word's end to the start of the word under the pointer" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> double_press(at(state, 18)) |> move(at(state, 11)) |> release(at(state, 11))
+      assert copy(state) == "fixture for"
+      assert state.cursor == {1, 9}
+    end
+
+    test "back inside the double-clicked word selects just that word" do
+      state = field("A small fixture for QA. Start at the top")
+      pos = at(state, 11)
+      state = state |> double_press(pos) |> move(at(state, 26)) |> move(at(state, 10))
+      assert copy(state) == "fixture"
+    end
+
+    test "ends with the release: moving afterwards selects nothing more" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> double_press(at(state, 5)) |> release(at(state, 5)) |> move(at(state, 18))
+      assert copy(state) == "small"
+    end
+
+    test "a later plain press and drag selects by characters again" do
+      state = field("A small fixture for QA. Start at the top")
+      state = state |> double_press(at(state, 5)) |> release(at(state, 5))
+      Process.sleep(450)
+      state = state |> press(at(state, 11)) |> move(at(state, 18)) |> release(at(state, 18))
+      assert copy(state) == "xture f"
+    end
+
+    test "in a multi-line field extends by words onto the next line" do
+      state = field("first line\nsecond line", mode: :multi_line)
+      pos = at(state, 8)
+      {x, y} = pos
+      second = Enum.find(y..200, &match?({2, _}, State.click_to_cursor(state, {x, &1})))
+      state = state |> double_press(pos) |> move({at(state, 3) |> elem(0), second})
+      assert copy(state) == "line\nsecond"
+    end
+  end
+
   describe "a triple-click" do
     test "selects the whole line, not the word the double-click took (Merlinex M-528)" do
       state = field("Plan the cobalt expedition")
