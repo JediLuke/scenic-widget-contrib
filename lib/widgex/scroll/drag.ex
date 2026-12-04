@@ -144,12 +144,15 @@ defmodule Widgex.Scroll.Drag do
       else: frame.size.width - 2 * @padding
   end
 
-  # The thumb's length as ScrollRenderer draws it: ScrollState's thumb (30 at
-  # the least) scaled to the track. ScrollController.thumb_length/3 keeps a
-  # 20 px minimum, and measured against it a long list's drawn thumb reached
-  # the end of its track a few pixels before the content reached its end
-  # (Merlinex M-39: two sidebar rows left below at 2,500 tidbits).
-  defp drawn_thumb_length(scroll, axis, track) do
+  @doc """
+  The thumb's length as it is drawn on a track `track` long: ScrollState's
+  thumb (30 at the least) scaled to the track. A drag is measured against
+  this. ScrollController.thumb_length/3 keeps a 20 px minimum, and measured
+  against it a long list's drawn thumb reached the end of its track before
+  the content reached its end (Merlinex M-39: two sidebar rows left below at
+  2,500 tidbits; M-580: TextField, some hundred lines short in a long body).
+  """
+  def drawn_thumb_length(scroll, axis, track) do
     {_pos, size} = ScrollState.scrollbar_thumb(scroll, axis)
     size * track / viewport(scroll, axis)
   end

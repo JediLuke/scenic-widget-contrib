@@ -501,11 +501,7 @@ defmodule ScenicWidgets.TextField.Reducer do
     drag_delta = x - start_x
 
     # Convert to scroll offset based on track/content ratio
-    {_track_start, track_length, content_size, viewport_size} =
-      State.scrollbar_track_info(state, :x)
-
-    new_offset_x =
-      drag_offset(start_offset, drag_delta, track_length, content_size, viewport_size)
+    new_offset_x = drag_offset(state, :x, start_offset, drag_delta)
 
     new_scroll = %{scroll | offset_x: new_offset_x}
 
@@ -523,11 +519,7 @@ defmodule ScenicWidgets.TextField.Reducer do
       ) do
     drag_delta = y - start_y
 
-    {_track_start, track_length, content_size, viewport_size} =
-      State.scrollbar_track_info(state, :y)
-
-    new_offset_y =
-      drag_offset(start_offset, drag_delta, track_length, content_size, viewport_size)
+    new_offset_y = drag_offset(state, :y, start_offset, drag_delta)
 
     new_scroll = %{scroll | offset_y: new_offset_y}
 
@@ -1224,11 +1216,7 @@ defmodule ScenicWidgets.TextField.Reducer do
       ) do
     drag_delta = x - start_x
 
-    {_track_start, track_length, content_size, viewport_size} =
-      State.scrollbar_track_info(state, :x)
-
-    new_offset_x =
-      drag_offset(start_offset, drag_delta, track_length, content_size, viewport_size)
+    new_offset_x = drag_offset(state, :x, start_offset, drag_delta)
 
     new_scroll = %{scroll | offset_x: new_offset_x}
 
@@ -1247,11 +1235,7 @@ defmodule ScenicWidgets.TextField.Reducer do
       ) do
     drag_delta = y - start_y
 
-    {_track_start, track_length, content_size, viewport_size} =
-      State.scrollbar_track_info(state, :y)
-
-    new_offset_y =
-      drag_offset(start_offset, drag_delta, track_length, content_size, viewport_size)
+    new_offset_y = drag_offset(state, :y, start_offset, drag_delta)
 
     new_scroll = %{scroll | offset_y: new_offset_y}
 
@@ -2292,8 +2276,14 @@ defmodule ScenicWidgets.TextField.Reducer do
     leading <> String.duplicate(" ", tab_width) <> "… #{count} lines"
   end
 
-  defp drag_offset(start_offset, pointer_delta, track_length, content_size, viewport_size) do
-    thumb_length = ScrollController.thumb_length(track_length, content_size, viewport_size)
+  # The pointer's travel maps over the drawn thumb's travel (Widgex.Scroll.Drag's
+  # rule), so the thumb stays under the pointer and reaches the end of its
+  # track with the last line (M-580).
+  defp drag_offset(state, axis, start_offset, pointer_delta) do
+    {_track_start, track_length, content_size, viewport_size} =
+      State.scrollbar_track_info(state, axis)
+
+    thumb_length = Widgex.Scroll.Drag.drawn_thumb_length(state.scroll, axis, track_length)
     max_offset = max(content_size - viewport_size, 0)
 
     ScrollController.drag_offset(
