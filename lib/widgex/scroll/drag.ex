@@ -92,8 +92,7 @@ defmodule Widgex.Scroll.Drag do
 
     track = track_length(frame, state.scroll, axis)
 
-    thumb =
-      ScrollController.thumb_length(track, content(state.scroll, axis), viewport(state.scroll, axis))
+    thumb = drawn_thumb_length(state.scroll, axis, track)
 
     put_offset(
       state,
@@ -116,8 +115,7 @@ defmodule Widgex.Scroll.Drag do
   def page(state, frame, axis, pointer) when axis in [:x, :y] do
     track = track_length(frame, state.scroll, axis)
 
-    thumb =
-      ScrollController.thumb_length(track, content(state.scroll, axis), viewport(state.scroll, axis))
+    thumb = drawn_thumb_length(state.scroll, axis, track)
 
     current = offset(state.scroll, axis)
     max = max_offset(state.scroll, axis)
@@ -146,11 +144,18 @@ defmodule Widgex.Scroll.Drag do
       else: frame.size.width - 2 * @padding
   end
 
+  # The thumb's length as ScrollRenderer draws it: ScrollState's thumb (30 at
+  # the least) scaled to the track. ScrollController.thumb_length/3 keeps a
+  # 20 px minimum, and measured against it a long list's drawn thumb reached
+  # the end of its track a few pixels before the content reached its end
+  # (Merlinex M-39: two sidebar rows left below at 2,500 tidbits).
+  defp drawn_thumb_length(scroll, axis, track) do
+    {_pos, size} = ScrollState.scrollbar_thumb(scroll, axis)
+    size * track / viewport(scroll, axis)
+  end
+
   defp offset(scroll, :x), do: scroll.offset_x
   defp offset(scroll, :y), do: scroll.offset_y
-
-  defp content(scroll, :x), do: scroll.content_width
-  defp content(scroll, :y), do: scroll.content_height
 
   defp viewport(scroll, :x), do: scroll.viewport_width
   defp viewport(scroll, :y), do: scroll.viewport_height
