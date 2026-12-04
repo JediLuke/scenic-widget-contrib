@@ -787,7 +787,15 @@ defmodule ScenicWidgets.TextField.Reducer do
         state_with_undo = State.push_undo(state)
         # Delete selection if any, then insert text
         state_after_delete = delete_selection(state_with_undo)
-        new_state = insert_text_at_cursor(state_after_delete, insert)
+        # The content height follows the inserted rows at once: a long paste
+        # left it one line tall, so the host's next frame (a card growing
+        # to fit) clamped the scroll to 0 and showed the paste's top with
+        # the caret below it (Merlinex M-588, F-486).
+        new_state =
+          state_after_delete
+          |> insert_text_at_cursor(insert)
+          |> update_scroll_content_size()
+
         {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
     end
   end
