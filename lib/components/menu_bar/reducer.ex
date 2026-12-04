@@ -202,13 +202,17 @@ defmodule ScenicWidgets.MenuBar.Reducer do
               # Clicking active menu closes it, and its header is drawn as
               # closed: with no menu open no cursor move reaches the bar
               # once the pointer leaves, so a hover left here stays (F-110).
+              # Its sub-menus close with it: kept, one stayed drawn without
+              # its parent, its rows dead (Merlinex M-628, F-523).
               # Logger.debug("Closing active menu: #{inspect(menu_id)}")
-              new_state = %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil}
+              new_state = %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
               {:noop, new_state}
             else
               # Open this menu
               # Logger.debug("Opening menu: #{inspect(menu_id)}")
-              new_state = %{state | active_menu: menu_id, hovered_dropdown: nil}
+              # Another menu's open sub-menus close, as on a hover onto this
+              # header (M-628).
+              new_state = %{state | active_menu: menu_id, hovered_dropdown: nil, active_sub_menus: %{}}
               {:noop, new_state}
             end
         end
