@@ -104,4 +104,44 @@ defmodule ScenicWidgets.TextField.EllipsisTest do
 
     assert Enum.all?(fits, &(State.string_width(s, &1) <= 200))
   end
+  # Merlinex M-489 (F-394): a press on the cut line goes to the letter drawn
+  # under the pointer, not to where the editor's old scroll would put it.
+  describe "a press on a cut line" do
+    defp press(state, x),
+      do: ScenicWidgets.TextField.Reducer.process_input(state, {:cursor_button, {:btn_left, 1, [], {x, 14}}})
+
+    # The x (field-local) of character `col` (1-based) of the
+    # line drawn from its start, just past its left edge (a caret goes before
+    # the nearer letter): the text's inset is 10 px.
+    defp x_of(state, col),
+      do: 10 + State.string_width(state, String.slice(@long, 0, col - 1)) + State.char_width(state, "a") / 4
+
+    test "puts the caret on the letter drawn there and draws the line from its start" do
+      s = state(%{ellipsis: true}) |> scrolled_to_end()
+      assert State.cut?(s)
+
+      {:event, {:focus_gained, :title}, pressed} = press(s, x_of(s, 6))
+
+      assert pressed.cursor == {1, 6}
+      assert pressed.scroll.offset_x == 0
+      assert pressed.focused
+    end
+
+    test "a field without ellipsis still maps the press through its scroll" do
+      s = state(%{}) |> scrolled_to_end()
+      refute State.cut?(s)
+
+      {:event, {:focus_gained, :title}, pressed} = press(s, x_of(s, 6))
+
+      {1, col} = pressed.cursor
+      assert col > 6
+      assert pressed.scroll.offset_x == 900
+    end
+
+    test "a focused cut field (drawn whole) keeps its scroll on a press" do
+      s = state(%{ellipsis: true, focused: true}) |> scrolled_to_end()
+      refute State.cut?(s)
+      assert State.drawn_scroll(s) == s
+    end
+  end
 end

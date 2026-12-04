@@ -860,6 +860,18 @@ defmodule ScenicWidgets.TextField.State do
   def cut?(%__MODULE__{}), do: false
 
   @doc """
+  A cut field (`cut?/1`) draws its line from the start whatever the editor
+  last scrolled to, so a press on it is mapped from there: the sideways
+  scroll goes back to 0 before the press picks a column. Otherwise the press
+  lands by the old scroll, on a word the user can't see (Merlinex M-489,
+  F-394). Any other field is returned as it is.
+  """
+  def drawn_scroll(%__MODULE__{scroll: %{offset_x: x}} = state) when x != 0,
+    do: if(cut?(state), do: put_offset_x(state, 0), else: state)
+
+  def drawn_scroll(%__MODULE__{} = state), do: state
+
+  @doc """
   `text` as it fits in `room` pixels: whole when it fits, otherwise the
   longest start of it that fits with "…" after it. Whitespace where the cut
   falls is dropped, so the ellipsis follows the last word ("sigma…").

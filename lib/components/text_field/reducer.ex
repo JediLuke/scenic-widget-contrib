@@ -622,6 +622,8 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp handle_click_focus(state, pos, _mods), do: handle_click_focus(state, pos)
 
   defp handle_click_focus(%State{focused: false} = state, pos) do
+    # A cut (…) line is drawn from its start: map the press from there.
+    state = State.drawn_scroll(state)
     inside = State.point_inside?(state, pos)
     # Only allow focus if editable - read-only TextFields should not gain focus
     if inside and state.editable do
