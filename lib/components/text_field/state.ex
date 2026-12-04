@@ -981,6 +981,22 @@ defmodule ScenicWidgets.TextField.State do
   Calculate line height from font size and metrics.
   """
   @doc """
+  Whether a field that reports its caret (`report_caret: true`) tells its
+  host where the caret row now is, going from `old` to `new`: only while
+  focused, and when it takes focus, the caret moves, the text changes, or
+  the frame's width changes (the text wraps again, so the rows the host
+  sized the field to no longer hold: Merlinex M-606, F-502, a card left
+  short by a window resize until the next caret move). The field's own
+  scroll alone reports nothing.
+  """
+  def report_caret?(%__MODULE__{} = old, %__MODULE__{report_caret: true, focused: true} = new) do
+    not old.focused or old.cursor != new.cursor or old.lines != new.lines or
+      old.frame.size.width != new.frame.size.width
+  end
+
+  def report_caret?(%__MODULE__{}, %__MODULE__{}), do: false
+
+  @doc """
   Where the caret's row is drawn, from the top of the field's frame:
   `%{y: top, height: line_height, content_height: all_rows}`. Follows word
   wrap and the field's own scroll, so a host can scroll its own view to keep the caret in sight.

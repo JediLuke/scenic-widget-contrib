@@ -45,7 +45,38 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
     assert State.caret_row(long).content_height > 3 * 20 + 8
   end
 
-  defp field(lines, opts) do
+  # A host sizes the field to the rows it reports (M-60). When the host
+  # narrows or widens the field the text wraps again, so the field reports
+  # its rows at the new width (Merlinex M-606, F-502).
+  test "a focused reporting field reports again when its width changes, not its height" do
+    state = field(1, text: String.duplicate("word ", 60), wrap_mode: :word, report_caret: true)
+    narrower = State.new(%{field_data(1, text: String.duplicate("word ", 60), wrap_mode: :word, report_caret: true) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {200, 1000}})})
+    taller = State.new(%{field_data(1, text: String.duplicate("word ", 60), wrap_mode: :word, report_caret: true) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, 1200}})})
+
+    assert State.report_caret?(state, narrower)
+    assert State.caret_row(narrower).content_height > State.caret_row(state).content_height
+    refute State.report_caret?(state, taller)
+    refute State.report_caret?(state, state)
+  end
+
+  test "a field reports nothing unless asked and focused" do
+    narrow = fn opts -> State.new(%{field_data(1, opts) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {200, 1000}})}) end
+
+    refute State.report_caret?(field(1, []), narrow.([]))
+    refute State.report_caret?(field(1, report_caret: true, focused: false), narrow.(report_caret: true, focused: false))
+  end
+
+  test "taking focus, a caret move or new text reports" do
+    state = field(3, report_caret: true)
+
+    assert State.report_caret?(field(3, report_caret: true, focused: false), state)
+    assert State.report_caret?(field(3, report_caret: true, cursor: {2, 1}), state)
+    assert State.report_caret?(field(4, report_caret: true), state)
+  end
+
+  defp field(lines, opts), do: State.new(field_data(lines, opts))
+
+  defp field_data(lines, opts) do
     data = %{
       id: :body_field,
       frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, 1000}}),
@@ -55,7 +86,7 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
       mode: :multi_line,
       input_mode: :direct,
       editable: true,
-      focused: true,
+      focused: Keyword.get(opts, :focused, true),
       font: %{
         name: :ibm_plex_mono,
         size: 20,
@@ -63,6 +94,6 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
       }
     }
 
-    State.new(if opts[:report_caret], do: Map.put(data, :report_caret, true), else: data)
+    if opts[:report_caret], do: Map.put(data, :report_caret, true), else: data
   end
 end

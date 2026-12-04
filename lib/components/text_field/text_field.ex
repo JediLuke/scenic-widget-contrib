@@ -746,13 +746,12 @@ defmodule ScenicWidgets.TextField do
   # M-53, a river that follows the caret of a card taller than the window).
   # The field's own scroll alone (a wheel over it) reports nothing, or the
   # host would scroll back to the caret the user is scrolling away from.
-  defp maybe_report_caret(scene, old_state, %State{report_caret: true, focused: true} = new_state) do
-    if not old_state.focused or old_state.cursor != new_state.cursor or old_state.lines != new_state.lines do
+  # `State.report_caret?/2` decides.
+  defp maybe_report_caret(scene, old_state, new_state) do
+    if State.report_caret?(old_state, new_state) do
       send_parent_event(scene, {:caret_moved, new_state.id, State.caret_row(new_state)})
     end
   end
-
-  defp maybe_report_caret(_scene, _old_state, _new_state), do: :ok
 
   # A field that reports its caret scrolls itself to the caret when it takes
   # focus, so the row it reports is one it draws (a caret left at the end of
