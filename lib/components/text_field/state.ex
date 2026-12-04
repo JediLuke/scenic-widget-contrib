@@ -1032,11 +1032,14 @@ defmodule ScenicWidgets.TextField.State do
 
     # `content_height`: every drawn row (wrapped rows counted) with the 4 px
     # pad above and below, so a host can size the field to its text
-    # (Merlinex's card growing with a body being typed, M-60).
+    # (Merlinex's card growing with a body being typed, M-60). Below the last
+    # row it is at least the half line `ensure_cursor_visible/1` keeps under
+    # the caret's row, or a field sized to this report scrolls inside itself
+    # when its rows are taller than 16 px (a `line_height:` of 22, M-168).
     %{
       y: (display_line - 1) * height + 4 - state.scroll.offset_y,
       height: height,
-      content_height: rows * height + 8
+      content_height: rows * height + max(8, div(height, 2))
     }
   end
 

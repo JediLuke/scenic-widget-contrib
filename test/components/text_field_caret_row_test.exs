@@ -37,8 +37,11 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
   # A host that sizes the field to its text (Merlinex's card growing with a
   # body being typed, M-60) reads how tall the drawn rows are.
   test "the report says how tall the field's rows are, wrapped rows counted" do
-    assert State.caret_row(field(10, [])).content_height == 10 * 20 + 8
-    assert State.caret_row(field(1, [])).content_height == 20 + 8
+    # The 4 px pad above, and below the last row the half line (10 px at a
+    # 20 px row) the caret check keeps there, so a field this tall never
+    # scrolls (M-168).
+    assert State.caret_row(field(10, [])).content_height == 10 * 20 + 10
+    assert State.caret_row(field(1, [])).content_height == 20 + 10
 
     # One source line of 60 words wraps to many rows in a 300 px frame.
     long = field(1, text: String.duplicate("word ", 60), wrap_mode: :word)

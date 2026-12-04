@@ -30,8 +30,18 @@ defmodule ScenicWidgets.TextField.LineHeightTest do
   end
 
   test "the field's height counts rows at line_height" do
-    assert State.caret_row(field(5, line_height: 30)).content_height == 5 * 30 + 8
+    # Half a 30 px row (15 px) under the last row: what the caret check keeps.
+    assert State.caret_row(field(5, line_height: 30)).content_height == 5 * 30 + 15
     assert field(5, line_height: 30).scroll.content_height > field(5, []).scroll.content_height
+  end
+
+  test "a field as tall as it reports, caret on its last row, does not scroll" do
+    state = field(5, line_height: 30, cursor: {5, 1})
+    %{content_height: h} = State.caret_row(state)
+    sized = %{state | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, h}})}
+    sized = %{sized | scroll: %{sized.scroll | viewport_height: h}}
+
+    assert State.ensure_cursor_visible(sized).scroll.offset_y == 0
   end
 
   test "a press lands on the row drawn at that height" do
