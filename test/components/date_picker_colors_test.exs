@@ -18,6 +18,8 @@ defmodule ScenicWidgets.DatePickerColorsTest do
         hover: nil,
         today: @today,
         colors: DatePicker.default_colors(),
+        font: nil,
+        font_size: 13,
         display_month: ~D[2026-11-01]
       },
       overrides

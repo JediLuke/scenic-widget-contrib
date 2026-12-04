@@ -50,6 +50,14 @@ defmodule ScenicWidgets.DatePicker do
   `:day_today_ring` an outline round today's cell (`nil`, the default, draws
   none). An update that carries `colors:` redraws in them.
 
+  ## Font
+
+  `font:` (optional) is a font name (`:ibm_plex_mono`) every text in the
+  picker draws in, button and calendar; `font_size:` (optional) is the
+  button text's size, so a host can match the controls beside the picker.
+  A picker given neither draws in Scenic's default font at 13 px, as it
+  always has. An update that carries either redraws in it.
+
   ## Closing from the host
 
   `put_child(scene, id, :close)` closes an open calendar and releases its
@@ -99,6 +107,9 @@ defmodule ScenicWidgets.DatePicker do
   @grid_bottom @header_height + 20 + 6 * (@day_cell_size + 2)
 
   @day_names ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+
+  # The button text's size when the host gives no `font_size:`.
+  @default_font_size 13
 
   # Pressing a modifier on its own must not close an open calendar.
   @modifier_keys ~w(key_leftshift key_rightshift key_leftctrl key_rightctrl
@@ -152,6 +163,8 @@ defmodule ScenicWidgets.DatePicker do
       hover: nil,  # :button, :prev, :next, :clear, or {:day, date}
       today: today,
       colors: merge_colors(@default_colors, Map.get(data, :colors)),
+      font: Map.get(data, :font),
+      font_size: Map.get(data, :font_size, @default_font_size),
       display_month: Date.beginning_of_month(selected || today(%{today: today}))
     }
 
@@ -176,6 +189,10 @@ defmodule ScenicWidgets.DatePicker do
     new_selected = Map.get(data, :selected)
     today = Map.get(data, :today, state.today)
     colors = merge_colors(state.colors, Map.get(data, :colors))
+    font = Map.get(data, :font, state.font)
+    font_size = Map.get(data, :font_size, state.font_size)
+    state = %{state | font: font, font_size: font_size}
+    looks_changed? = colors != state.colors or scene.assigns.state != state
 
     cond do
       # A cleared selection shows today's month, not the one last browsed to:
@@ -191,8 +208,8 @@ defmodule ScenicWidgets.DatePicker do
         {:noreply, scene |> assign(state: new_state) |> push_graph(render(new_state))}
 
       # A new today alone moves the highlight, never the month being browsed;
-      # new colours alone redraw in them.
-      today != state.today or colors != state.colors ->
+      # new colours or a new font alone redraw in them.
+      today != state.today or looks_changed? ->
         new_state = %{state | today: today, colors: colors}
         {:noreply, scene |> assign(state: new_state) |> push_graph(render(new_state))}
 
@@ -391,7 +408,11 @@ defmodule ScenicWidgets.DatePicker do
   @doc false
   # The whole graph for a state; public for the unit tests.
   def render(state) do
-    Graph.build()
+    # `font:` is an inherited style: given to the root it reaches every
+    # text in the button and the calendar.
+    state
+    |> graph_styles()
+    |> Graph.build()
     |> render_button(state)
     |> maybe_render_dropdown(state)
   end
@@ -428,9 +449,9 @@ defmodule ScenicWidgets.DatePicker do
       input: [:cursor_button]
     )
     |> text(display_text,
-      translate: {10, state.height / 2 + 5},
+      translate: {10, button_baseline(state)},
       fill: text_color,
-      font_size: 13
+      font_size: state.font_size
     )
     # Dropdown arrow
     |> triangle({{state.width - 20, state.height / 2 - 3},
@@ -439,6 +460,13 @@ defmodule ScenicWidgets.DatePicker do
       fill: c.text_muted
     )
   end
+
+  defp graph_styles(%{font: nil}), do: []
+  defp graph_styles(%{font: font}), do: [font: font]
+
+  # The button text's baseline: centred for the font size (13 px sits 5 px
+  # below the middle, as it always has).
+  defp button_baseline(%{height: height, font_size: size}), do: height / 2 + round(size * 0.38)
 
   defp today(%{today: %Date{} = date}), do: date
   defp today(%{today: fun}) when is_function(fun, 0), do: fun.()
