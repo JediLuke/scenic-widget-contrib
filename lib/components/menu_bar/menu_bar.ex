@@ -453,6 +453,22 @@ defmodule ScenicWidgets.MenuBar do
     end
   end
 
+  # A right or middle press while a menu is open: the bar holds the pointer
+  # (`put_capture_transition/3`, `handle_input_capture_transition/3`), so the
+  # press comes here wherever it lands. Outside the menu it closes it, as a
+  # left press there does; on the bar or in the menu it is swallowed
+  # (Merlinex M-552, F-455: it fell into the catch-all and the menu stayed
+  # open).
+  def handle_input({:cursor_button, {button, 1, _mods, coords}}, _context,
+        %{assigns: %{state: %{active_menu: open}}} = scene)
+      when button in [:btn_right, :btn_middle] and not is_nil(open) do
+    state = scene.assigns.state
+    new_state = Reducer.handle_other_press(state, coords)
+    scene = handle_input_capture_transition(scene, open, new_state.active_menu)
+    notify_open_close(scene, open, new_state.active_menu)
+    {:noreply, put_state(scene, state, new_state)}
+  end
+
   @double_press_px 4
 
   @doc """

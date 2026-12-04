@@ -271,6 +271,27 @@ defmodule ScenicWidgets.MenuBar.Reducer do
     end
   end
   
+  @doc """
+  A press of a button other than the left one (`:btn_right`, `:btn_middle`)
+  while a menu is open (Merlinex M-552, F-455): outside the bar, the
+  dropdown and every open sub-menu it closes the menu, as a left press there
+  does and as GTK, Windows and macOS menus do; on the bar or in the menu it
+  changes nothing (it chooses no item and opens no header). With no menu
+  open, nothing changes.
+  """
+  def handle_other_press(%State{active_menu: nil} = state, _coords), do: state
+
+  def handle_other_press(%State{} = state, coords) do
+    inside? =
+      State.point_in_menu_bar?(state, coords) or
+        State.point_in_sub_menu?(state, coords) != :not_in_sub_menu or
+        elem(State.point_in_dropdown?(state, coords), 0)
+
+    if inside?,
+      do: state,
+      else: %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
+  end
+
   defp outside_menu_area?(%State{frame: frame, dropdown_bounds: bounds, active_menu: menu_id, active_sub_menus: sub_menus} = state, {x, y}) do
     dropdown = Map.get(bounds, menu_id)
 
