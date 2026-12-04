@@ -612,11 +612,20 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   # room right of the chevron is cut with the menu bar's ellipsis and measure, since
   # the list has no sideways range to show the rest in. An item's `suffix`
   # (a count) stays whole: only the part of the title before it is cut.
-  defp row_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: nil} = item, room) do
+  #
+  # The driver draws text codepoint by codepoint, without shaping: a combining
+  # mark in a decomposed title ("e" + U+0301) would be drawn as a cell of its
+  # own. The title is drawn composed (NFC), as the TextField draws its lines,
+  # and composed before it is cut, so the measure counts the cells drawn and
+  # a cut never leaves a lone mark. The item's title stays as given.
+  defp row_title(state, %Item{title: title} = item, room),
+    do: cut_title(state, %{item | title: String.normalize(title, :nfc)}, room)
+
+  defp cut_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: nil} = item, room) do
     cut_to(Item.get_title(item), room - theme.padding_right, theme)
   end
 
-  defp row_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: suffix} = item, room) do
+  defp cut_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: suffix} = item, room) do
     title = Item.get_title(item)
     true = String.ends_with?(title, suffix)
     name = String.replace_suffix(title, suffix, "")
@@ -628,7 +637,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
     end
   end
 
-  defp row_title(_state, item, _room), do: Item.get_title(item)
+  defp cut_title(_state, item, _room), do: Item.get_title(item)
 
   defp cut_to(text, width, theme) do
     case TextHelper.truncate_text(text, width, font: theme.font, font_size: theme.font_size) do
