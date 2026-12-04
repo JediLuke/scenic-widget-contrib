@@ -52,6 +52,8 @@ defmodule ScenicWidgets.SideNav.WheelHoverTest do
     assert left.pointer_row == nil
   end
 
+  # A guard for M-571's `pointer_row`: this behaviour held before it too
+  # (red there only because `State.pointer_on/2` did not exist).
   test "after a wheel scroll a move onto a row keeps that row lit through the old row's leave" do
     point = {50, 40}
     state = tall_nav()
