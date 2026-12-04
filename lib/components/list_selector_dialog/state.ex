@@ -64,6 +64,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     :double_click_ms,
     :checkable,
     :checked_key,
+    # Key naming an item for good (e.g. `:uuid`): `put_items/2` keeps the
+    # highlight on that item, wherever the new list puts it
+    :item_id_key,
     :opened_at,
     # Outside presses are ignored for `ignore_outside_press_ms` from here: the
     # opening, then each press ignored as a tail (a run of presses is one gesture)
@@ -97,6 +100,11 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   - `:checkable` - Draw a tick box per row; a click, Enter or Space ticks or unticks
     the row instead of confirming it (default: false)
   - `:checked_key` - Key holding an item's ticked flag (default: `:checked`)
+  - `:item_id_key` - Key that names an item for good, such as `:uuid`. When
+    the host puts new items (`put_items/2`), the highlight stays on the item
+    with the same id wherever it now sorts, and the list scrolls with it, so
+    a row added or removed above it never moves the highlight onto another
+    item (Merlinex F-497). Default nil: the highlight keeps its index.
   - `:ignore_outside_press_ms` - A press outside the dialog within this many
     ms of its opening is ignored instead of cancelling it (default: 0, every
     outside press cancels). A host that opens the dialog on a button press
@@ -140,6 +148,7 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       double_click_ms: opts[:double_click_ms] || 400,
       checkable: opts[:checkable] == true,
       checked_key: opts[:checked_key] || :checked,
+      item_id_key: opts[:item_id_key],
       opened_at: opened_at,
       outside_press_from: opened_at,
       ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0,
@@ -168,13 +177,37 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   @doc """
   Takes a new list of items from the host (e.g. ticks re-read from storage),
   keeping the selection (clamped to the new list) and the scroll offset.
+
+  With an `:item_id_key`, the selection follows its item: when the new list
+  holds an item with the selected one's id at another index, that index is
+  selected and the list scrolls by as many rows, so the row stays where it
+  was drawn (the hover is dropped: the next pointer move finds it again).
+  An item no longer in the list leaves the clamped index, as without the key.
   """
   def put_items(%__MODULE__{selected_index: nil} = state, items) when is_list(items) do
     %{state | items: items}
   end
 
-  def put_items(%__MODULE__{selected_index: idx} = state, items) when is_list(items) do
+  def put_items(%__MODULE__{item_id_key: nil, selected_index: idx} = state, items) when is_list(items) do
     set_selected(%{state | items: items}, idx)
+  end
+
+  def put_items(%__MODULE__{item_id_key: key, selected_index: idx, items: old_items} = state, items)
+      when is_list(items) do
+    id = Map.fetch!(Enum.at(old_items, idx), key)
+
+    case Enum.find_index(items, &(Map.fetch!(&1, key) == id)) do
+      nil ->
+        set_selected(%{state | items: items}, idx)
+
+      ^idx ->
+        %{state | items: items}
+
+      new_idx ->
+        %{state | items: items, selected_index: new_idx, hover_index: nil}
+        |> scroll((new_idx - idx) * state.dimensions.item_height)
+        |> scroll_to_selected()
+    end
   end
 
   @doc """

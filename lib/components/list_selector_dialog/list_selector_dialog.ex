@@ -64,6 +64,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:double_click_ms` - Double-click threshold in ms (default: 400)
   - `:checkable` - Tick boxes; click/Enter/Space toggles a row (default: false)
   - `:checked_key` - Key of an item's ticked flag (default: `:checked`)
+  - `:item_id_key` - Key naming an item for good (e.g. `:uuid`): new items
+    from the host keep the highlight on that item, not on its old row (Merlinex F-497)
   - `:ignore_outside_press_ms` - Ignore a press outside the dialog within this
     many ms of its opening (default: 0): the second press of a double-click
     on the button that opened it
