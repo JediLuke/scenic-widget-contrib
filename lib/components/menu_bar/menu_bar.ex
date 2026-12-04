@@ -321,6 +321,7 @@ defmodule ScenicWidgets.MenuBar do
     # Logger.debug("MenuBar received {:set_active_menu, #{inspect(menu_id)}} via handle_put")
     state = scene.assigns.state
     new_state = Api.set_active_menu(state, menu_id)
+    put_capture_transition(state.active_menu, new_state.active_menu, scene)
     notify_open_close(scene, state.active_menu, new_state.active_menu)
 
     graph = OptimizedRenderizer.update_render(scene.assigns.graph, state, new_state)
@@ -332,6 +333,20 @@ defmodule ScenicWidgets.MenuBar do
 
     {:noreply, scene}
   end
+
+  # A menu the host opened (Merlinex's F10) takes the presses and the keys as
+  # one opened by a press on its header does, so a press outside it closes it
+  # and does nothing else, and a letter typed reaches no field under it
+  # (Merlinex M-539, F-442). Not the pointer's moves: the pointer is wherever
+  # the hand left it, and a nudge outside the menu would close a menu the
+  # keyboard opened; over the menu the rows still light by their own input.
+  defp put_capture_transition(nil, new_menu, scene) when not is_nil(new_menu),
+    do: :ok = capture_input(scene, [:cursor_button, :key, :codepoint])
+
+  defp put_capture_transition(old_menu, nil, scene) when not is_nil(old_menu),
+    do: :ok = release_input(scene)
+
+  defp put_capture_transition(_old, _new, _scene), do: :ok
 
   def handle_put(_value, scene) do
     # Ignore unknown values
