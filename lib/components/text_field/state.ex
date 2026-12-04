@@ -1238,7 +1238,10 @@ defmodule ScenicWidgets.TextField.State do
     if word_char?(char), do: find_word_end(graphemes, pos + 1), else: pos
   end
 
-  defp word_char?(char), do: Regex.match?(~r/[\w]/, char)
+  # `u`: Unicode word characters, so an accented letter ("Ünïcödé") is part
+  # of its word, not a break (Merlinex M-577). Unanchored, so a grapheme
+  # whose accent is a combining mark matches on its base letter.
+  defp word_char?(char), do: Regex.match?(~r/\w/u, char)
 
   @doc """
   Get font ascent using FontMetrics if available.

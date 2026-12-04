@@ -133,6 +133,26 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
       state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
       assert copy(state) == "first"
     end
+
+    # Merlinex M-577: an accented letter was a word break (ASCII-only \w),
+    # so a double-click on the "c" of "Ünïcödé" selected "c".
+    test "selects a whole word with accented letters, wherever it lands in it" do
+      state = field("Ünïcödé — and a long title")
+
+      for col <- [1, 2, 4, 7] do
+        pos = at(state, col)
+        clicked = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
+        assert copy(clicked) == "Ünïcödé", "double-click on column #{col}"
+      end
+    end
+
+    test "selects a word whose accent is a combining mark (decomposed form)" do
+      word = "Cafe\u0301s"
+      state = field("Les " <> word <> " ouverts")
+      pos = at(state, 8)
+      state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
+      assert copy(state) == word
+    end
   end
 
   describe "a double-click and drag (Merlinex M-530)" do
@@ -175,6 +195,13 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
       Process.sleep(450)
       state = state |> press(at(state, 11)) |> move(at(state, 18)) |> release(at(state, 18))
       assert copy(state) == "xture f"
+    end
+
+    test "starts from the whole accented word (Merlinex M-577)" do
+      # "Ünïcödé — and a long title": Ünïcödé 1..7, and 11..13.
+      state = field("Ünïcödé — and a long title")
+      state = state |> double_press(at(state, 4)) |> move(at(state, 12)) |> release(at(state, 12))
+      assert copy(state) == "Ünïcödé — and"
     end
 
     test "in a multi-line field extends by words onto the next line" do
