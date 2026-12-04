@@ -272,8 +272,9 @@ defmodule ScenicWidgets.MenuBar.Reducer do
   end
   
   @doc """
-  A press of a button other than the left one (`:btn_right`, `:btn_middle`)
-  while a menu is open (Merlinex M-552, F-455): outside the bar, the
+  A press of a button other than the left one (`:btn_right`, `:btn_middle`),
+  or a left press with a modifier held, while a menu is open (Merlinex
+  M-552, F-455; M-556): outside the bar, the
   dropdown and every open sub-menu it closes the menu, as a left press there
   does and as GTK, Windows and macOS menus do; on the bar or in the menu it
   changes nothing (it chooses no item and opens no header). With no menu
