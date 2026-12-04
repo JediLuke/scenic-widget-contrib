@@ -329,8 +329,13 @@ defmodule ScenicWidgets.SideNav do
     {:reply, {:ok, scene.assigns.state}, scene}
   end
 
+  # Every input passes the lock-key door first: a press with Caps Lock or Num
+  # Lock on is the same press (ScenicWidgets.LockKeys, Merlinex M-561).
   @impl Scenic.Scene
-  def handle_input(
+  def handle_input(input, context, scene),
+    do: handle_pressed_input(ScenicWidgets.LockKeys.normalize_press(input), context, scene)
+
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, coords}},
         {:scrollbar_y_thumb, _group_id},
         scene
@@ -338,7 +343,7 @@ defmodule ScenicWidgets.SideNav do
     start_scrollbar_drag(scene, :y, coords)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, coords}},
         {:scrollbar_x_thumb, _group_id},
         scene
@@ -346,7 +351,7 @@ defmodule ScenicWidgets.SideNav do
     start_scrollbar_drag(scene, :x, coords)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, coords}},
         {:scrollbar_y_track, _group_id},
         scene
@@ -354,7 +359,7 @@ defmodule ScenicWidgets.SideNav do
     page_scrollbar(scene, :y, coords)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, coords}},
         {:scrollbar_x_track, _group_id},
         scene
@@ -362,7 +367,7 @@ defmodule ScenicWidgets.SideNav do
     page_scrollbar(scene, :x, coords)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_pos, coords},
         _context,
         %{assigns: %{state: %{scrollbar_drag: axis}}} = scene
@@ -371,7 +376,7 @@ defmodule ScenicWidgets.SideNav do
     drag_scrollbar(scene, axis, coords)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 0, _mods, _coords}},
         _context,
         %{assigns: %{state: %{scrollbar_drag: axis}}} = scene
@@ -382,7 +387,7 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, assign(scene, state: Drag.stop(scene.assigns.state))}
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_pos, {x, y}},
         _context,
         %{assigns: %{state: %State{drag_source: source}}} = scene
@@ -410,7 +415,7 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 0, _mods, {x, y}}},
         _context,
         %{assigns: %{state: %State{drag_source: source}}} = scene
@@ -477,7 +482,7 @@ defmodule ScenicWidgets.SideNav do
 
   # Match the normal dropdown contract: drifting outside the popup dismisses
   # it. Component input coordinates and context-menu coordinates are local.
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_pos, {x, y}},
         _context,
         %{assigns: %{state: %State{context_menu: %{x: menu_x, y: menu_y}}}} = scene
@@ -494,7 +499,7 @@ defmodule ScenicWidgets.SideNav do
   end
 
   # Handle cursor position for hover effects (via hit-tested primitive)
-  def handle_input({:cursor_pos, _coords}, {:row_click, item_id}, scene) do
+  defp handle_pressed_input({:cursor_pos, _coords}, {:row_click, item_id}, scene) do
     state = scene.assigns.state
     new_state = State.hover_row(state, item_id)
 
@@ -508,7 +513,7 @@ defmodule ScenicWidgets.SideNav do
   end
 
   # Cursor not over any row - clear hover.
-  def handle_input({:cursor_pos, _coords}, _context, scene) do
+  defp handle_pressed_input({:cursor_pos, _coords}, _context, scene) do
     state = scene.assigns.state
     new_state = %{state | hovered_id: nil}
 
@@ -527,7 +532,7 @@ defmodule ScenicWidgets.SideNav do
   # leave from the row that still holds it clears it. That is the one way the
   # nav learns the pointer went off it (onto the host's river, a dialog, or out
   # of the window), so no row stays lit there.
-  def handle_input({:cursor_leave, _coords}, {:row_click, item_id}, scene) do
+  defp handle_pressed_input({:cursor_leave, _coords}, {:row_click, item_id}, scene) do
     state = scene.assigns.state
     new_state = State.leave_row(state, item_id)
 
@@ -541,7 +546,7 @@ defmodule ScenicWidgets.SideNav do
 
   # Handle click on CHEVRON - toggle expand/collapse
   # Note: Uses debounce to prevent double-click issues
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, [], _coords}},
         {:chevron_click, item_id},
         scene
@@ -585,7 +590,7 @@ defmodule ScenicWidgets.SideNav do
   # Handle click on ROW - navigate to item (full row is clickable)
   # For GROUP items with children, toggle expansion instead of navigating
   # Note: Uses debounce to prevent double-click issues
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, mods, coords}},
         {:row_click, item_id},
         scene
@@ -603,7 +608,7 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_right, 1, _mods, {x, y}}},
         {:row_click, item_id},
         scene
@@ -625,7 +630,7 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, _coords}},
         {:context_action, :rename},
         scene
@@ -647,7 +652,7 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, _coords}},
         {:context_action, :delete},
         scene
@@ -659,7 +664,7 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:cursor_button, {:btn_left, 1, _mods, _coords}},
         :side_nav_context_menu_shield,
         scene
@@ -766,7 +771,7 @@ defmodule ScenicWidgets.SideNav do
   end
 
   # Click not on any recognized element - log for debugging
-  def handle_input({:cursor_button, {:btn_left, 1, [], coords}}, context, scene) do
+  defp handle_pressed_input({:cursor_button, {:btn_left, 1, [], coords}}, context, scene) do
     Logger.debug(
       "🔴 SideNav cursor_button NOT MATCHED - context: #{inspect(context)}, coords: #{inspect(coords)}"
     )
@@ -784,11 +789,11 @@ defmodule ScenicWidgets.SideNav do
   # Scroll. Requested globally (see init/3), so act only when the pointer is
   # actually over this sidebar. Both wheel-event shapes Scenic emits are
   # accepted; the payload goes to the reducer unchanged so it can use both axes.
-  def handle_input({:cursor_scroll, {{_dx, _dy}, {x, y}}} = input, _context, scene) do
+  defp handle_pressed_input({:cursor_scroll, {{_dx, _dy}, {x, y}}} = input, _context, scene) do
     maybe_scroll(scene, input, x, y)
   end
 
-  def handle_input({:cursor_scroll, {_dx, _dy, x, y}} = input, _context, scene) do
+  defp handle_pressed_input({:cursor_scroll, {_dx, _dy, x, y}} = input, _context, scene) do
     maybe_scroll(scene, input, x, y)
   end
 
@@ -861,7 +866,7 @@ defmodule ScenicWidgets.SideNav do
   # globally, so without this gate every keystroke on screen reaches it:
   # Enter typed into an editor would also "open" the focused nav item
   # (double-delivery). TextField has the equivalent gate in its handle_input.
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_esc, 1, _}},
         _context,
         %{assigns: %{state: %State{context_menu: menu}}} = scene
@@ -870,7 +875,7 @@ defmodule ScenicWidgets.SideNav do
     close_context_menu(scene)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_enter, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -886,7 +891,7 @@ defmodule ScenicWidgets.SideNav do
     finish_rename(scene)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_esc, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -898,7 +903,7 @@ defmodule ScenicWidgets.SideNav do
   # While the rename box is open it owns the keyboard: these clauses sit above
   # the tree's own arrow-key navigation, so Left/Right move the caret through
   # the name instead of moving the selection out from under it.
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_backspace, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -907,7 +912,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_backspace/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_delete, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -916,7 +921,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_delete/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_left, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -925,7 +930,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_caret_left/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_right, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -934,7 +939,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_caret_right/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_home, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -943,7 +948,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_caret_home/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_end, 1, _}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -952,7 +957,7 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_caret_end/1)
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:codepoint, {codepoint, _mods}},
         _context,
         %{assigns: %{state: %State{renaming_id: id}}} = scene
@@ -961,22 +966,22 @@ defmodule ScenicWidgets.SideNav do
     update_rename(scene, &Reducer.rename_insert(&1, codepoint))
   end
 
-  def handle_input({:key, _}, _context, %{assigns: %{state: %State{focused: false}}} = scene) do
+  defp handle_pressed_input({:key, _}, _context, %{assigns: %{state: %State{focused: false}}} = scene) do
     {:noreply, scene}
   end
 
-  def handle_input({:key, {:key_down, 1, _}}, _context, scene) do
+  defp handle_pressed_input({:key, {:key_down, 1, _}}, _context, scene) do
     handle_keyboard(scene, &Reducer.handle_key_down/1)
   end
 
-  def handle_input({:key, {:key_up, 1, _}}, _context, scene) do
+  defp handle_pressed_input({:key, {:key_up, 1, _}}, _context, scene) do
     handle_keyboard(scene, &Reducer.handle_key_up/1)
   end
 
   # Plain Left/Right only, as Home/End below: a host may bind Alt+Left
   # (Merlinex's story river goes back), and one keystroke should move one
   # thing, not also fold a group or move the outline to its parent.
-  def handle_input({:key, {key, 1, mods}}, _context, scene)
+  defp handle_pressed_input({:key, {key, 1, mods}}, _context, scene)
       when key in [:key_left, :key_right] do
     case {key, plain_key?(mods)} do
       {:key_left, true} -> handle_keyboard(scene, &Reducer.handle_key_left/1)
@@ -985,7 +990,7 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
-  def handle_input({:key, {:key_enter, 1, _}}, _context, scene) do
+  defp handle_pressed_input({:key, {:key_enter, 1, _}}, _context, scene) do
     state = scene.assigns.state
 
     case Reducer.handle_key_enter(state) do
@@ -1017,7 +1022,7 @@ defmodule ScenicWidgets.SideNav do
   # pane (Merlinex's story river), and one keystroke should move one thing.
   # Caps Lock and Num Lock are no modifier: the local driver lists them
   # while they are on, and Home/End must still work then.
-  def handle_input({:key, {key, 1, mods}}, _context, scene)
+  defp handle_pressed_input({:key, {key, 1, mods}}, _context, scene)
       when key in [:key_home, :key_end] do
     case {key, plain_key?(mods)} do
       {:key_home, true} -> handle_keyboard(scene, &Reducer.handle_key_home/1)
@@ -1029,7 +1034,7 @@ defmodule ScenicWidgets.SideNav do
   # Plain PageDown/PageUp page the outline, as Home/End jump it: a host
   # that pages another pane on these keys leaves them to the side nav while
   # it holds the keys (Merlinex M-494, F-399).
-  def handle_input({:key, {key, 1, mods}}, _context, scene)
+  defp handle_pressed_input({:key, {key, 1, mods}}, _context, scene)
       when key in [:key_pagedown, :key_pageup] do
     case {key, plain_key?(mods)} do
       {:key_pagedown, true} -> handle_keyboard(scene, &Reducer.handle_key_page_down/1)
@@ -1038,7 +1043,7 @@ defmodule ScenicWidgets.SideNav do
     end
   end
 
-  def handle_input(
+  defp handle_pressed_input(
         {:key, {:key_esc, 1, _}},
         _context,
         %{assigns: %{state: %State{drag_source: source}}} = scene
@@ -1063,11 +1068,11 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
   end
 
-  def handle_input({:key, {:key_esc, 1, _}}, _context, scene) do
+  defp handle_pressed_input({:key, {:key_esc, 1, _}}, _context, scene) do
     handle_keyboard(scene, &Reducer.handle_key_escape/1)
   end
 
-  def handle_input(_input, _context, scene) do
+  defp handle_pressed_input(_input, _context, scene) do
     {:noreply, scene}
   end
 

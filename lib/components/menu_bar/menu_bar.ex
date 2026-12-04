@@ -353,7 +353,13 @@ defmodule ScenicWidgets.MenuBar do
 
   defp put_capture_transition(_old, _new, _scene), do: :ok
 
-  def handle_input({:cursor_pos, coords}, _context, scene) do
+  # Every input passes the lock-key door first: a press with Caps Lock or Num
+  # Lock on is the same press (ScenicWidgets.LockKeys, Merlinex M-561).
+  @impl Scenic.Scene
+  def handle_input(input, context, scene),
+    do: handle_pressed_input(ScenicWidgets.LockKeys.normalize_press(input), context, scene)
+
+  defp handle_pressed_input({:cursor_pos, coords}, _context, scene) do
     state = scene.assigns.state
     new_state = Reducer.handle_cursor_pos(state, coords)
 
@@ -389,7 +395,7 @@ defmodule ScenicWidgets.MenuBar do
   # press within the double-click time of the one before, is one gesture, so
   # its third press does not reach the dialog the item opened as an outside
   # press and close it (Merlinex M-524, F-428).
-  def handle_input({:cursor_button, {:btn_left, 1, _mods, coords}} = press, _context,
+  defp handle_pressed_input({:cursor_button, {:btn_left, 1, _mods, coords}} = press, _context,
         %{assigns: %{press_guard: {:armed, _ref, chosen}}} = scene) do
     if press_swallowed?(scene.assigns.state, chosen, coords) do
       ref = guard_timer(Map.fetch!(scene.assigns.data, :ignore_press_after_item_ms))
@@ -406,12 +412,12 @@ defmodule ScenicWidgets.MenuBar do
   # A swallowed press's release arms the guard again for the rest of its
   # window, so a third press of a sloppy or bouncing hand on the item is
   # swallowed too (Merlinex M-313, F-240).
-  def handle_input({:cursor_button, {:btn_left, 0, _mods, _coords}}, _context,
+  defp handle_pressed_input({:cursor_button, {:btn_left, 0, _mods, _coords}}, _context,
         %{assigns: %{press_guard: {:until_release, ref, chosen}}} = scene) do
     {:noreply, assign(scene, press_guard: {:armed, ref, chosen})}
   end
 
-  def handle_input({:cursor_button, {:btn_left, 1, [], coords}}, _context, scene) do
+  defp handle_pressed_input({:cursor_button, {:btn_left, 1, [], coords}}, _context, scene) do
     Logger.debug("🎯 MenuBar: click at #{inspect(coords)}, active_menu=#{inspect(scene.assigns.state.active_menu)}")
     state = scene.assigns.state
     old_active_menu = state.active_menu
@@ -460,7 +466,7 @@ defmodule ScenicWidgets.MenuBar do
   # plain left press there does; on the bar or in the menu it is swallowed
   # (Merlinex M-552, F-455; M-556: it fell into the catch-all and the menu
   # stayed open).
-  def handle_input({:cursor_button, {button, 1, mods, coords}}, _context,
+  defp handle_pressed_input({:cursor_button, {button, 1, mods, coords}}, _context,
         %{assigns: %{state: %{active_menu: open}}} = scene)
       when (button in [:btn_right, :btn_middle] or (button == :btn_left and mods != [])) and
              not is_nil(open) do
@@ -554,7 +560,7 @@ defmodule ScenicWidgets.MenuBar do
     scene
   end
 
-  def handle_input({:key, {:key_esc, 1, _}}, _context, scene) do
+  defp handle_pressed_input({:key, {:key_esc, 1, _}}, _context, scene) do
     state = scene.assigns.state
     new_state = Reducer.handle_escape(state)
 
@@ -579,7 +585,7 @@ defmodule ScenicWidgets.MenuBar do
   # F-368; `Reducer.handle_key/2`). A held arrow repeats (press 2). The bar
   # holds the keys only while a menu is open, so with none open these never
   # arrive here.
-  def handle_input({:key, {key, press, _mods}}, _context, scene)
+  defp handle_pressed_input({:key, {key, press, _mods}}, _context, scene)
       when key in [:key_down, :key_up, :key_right, :key_left, :key_enter] and press in [1, 2] do
     state = scene.assigns.state
     old_active_menu = state.active_menu
@@ -601,7 +607,7 @@ defmodule ScenicWidgets.MenuBar do
 
   # The pointer left a header for something that is not the bar (the host's
   # content, outside the window): clear its highlight (Merlinex M-227, F-167).
-  def handle_input({:cursor_leave, _coords}, {:menu_header_hit, menu_id}, scene) do
+  defp handle_pressed_input({:cursor_leave, _coords}, {:menu_header_hit, menu_id}, scene) do
     state = scene.assigns.state
     new_state = Reducer.handle_cursor_leave(state, menu_id)
 
@@ -613,7 +619,7 @@ defmodule ScenicWidgets.MenuBar do
     end
   end
 
-  def handle_input(_input, _context, scene) do
+  defp handle_pressed_input(_input, _context, scene) do
     {:noreply, scene}
   end
 
