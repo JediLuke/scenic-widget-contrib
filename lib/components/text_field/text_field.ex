@@ -747,9 +747,22 @@ defmodule ScenicWidgets.TextField do
   # The field's own scroll alone (a wheel over it) reports nothing, or the
   # host would scroll back to the caret the user is scrolling away from.
   # `State.report_caret?/2` decides.
+  #
+  # A blurred field that reports its caret says only how tall its rows are,
+  # when its width changes (`{:rows_measured, id, %{content_height: h}}`,
+  # `State.report_rows?/2`): its host sized it to its rows, and the text
+  # wraps again (Merlinex M-611). No caret row: nobody is typing there.
   defp maybe_report_caret(scene, old_state, new_state) do
-    if State.report_caret?(old_state, new_state) do
-      send_parent_event(scene, {:caret_moved, new_state.id, State.caret_row(new_state)})
+    cond do
+      State.report_caret?(old_state, new_state) ->
+        send_parent_event(scene, {:caret_moved, new_state.id, State.caret_row(new_state)})
+
+      State.report_rows?(old_state, new_state) ->
+        %{content_height: content_height} = State.caret_row(new_state)
+        send_parent_event(scene, {:rows_measured, new_state.id, %{content_height: content_height}})
+
+      true ->
+        :ok
     end
   end
 

@@ -66,6 +66,25 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
     refute State.report_caret?(field(1, report_caret: true, focused: false), narrow.(report_caret: true, focused: false))
   end
 
+  # A blurred reporting field still says how tall its rows are when its
+  # width changes, so its host is laid out for the new wrap whichever field
+  # has focus (Merlinex M-611, F-507); it never reports a caret.
+  test "a blurred reporting field reports its rows, not its caret, when its width changes" do
+    text = String.duplicate("word ", 60)
+    blurred = fn size, opts -> State.new(%{field_data(1, [text: text, wrap_mode: :word, focused: false] ++ opts) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: size})}) end
+    state = blurred.({300, 1000}, report_caret: true)
+
+    assert State.report_rows?(state, blurred.({200, 1000}, report_caret: true))
+    refute State.report_caret?(state, blurred.({200, 1000}, report_caret: true))
+    refute State.report_rows?(state, blurred.({300, 1200}, report_caret: true))
+    refute State.report_rows?(state, state)
+    refute State.report_rows?(blurred.({300, 1000}, []), blurred.({200, 1000}, []))
+
+    focused = field(1, text: text, wrap_mode: :word, report_caret: true)
+    narrower = State.new(%{field_data(1, text: text, wrap_mode: :word, report_caret: true) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {200, 1000}})})
+    refute State.report_rows?(focused, narrower)
+  end
+
   test "taking focus, a caret move or new text reports" do
     state = field(3, report_caret: true)
 

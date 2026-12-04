@@ -997,6 +997,21 @@ defmodule ScenicWidgets.TextField.State do
   def report_caret?(%__MODULE__{}, %__MODULE__{}), do: false
 
   @doc """
+  Whether a field that reports its caret (`report_caret: true`) but is not
+  focused tells its host how tall its rows now are, going from `old` to
+  `new`: only when the frame's width changes (the text wraps again). A
+  host that sized the field to its rows is then laid out for the new wrap
+  whichever field has focus (Merlinex M-611, F-507: a card's body left 4 px
+  short by a window resize while its title had focus). It is not a caret
+  report: a host must not scroll to the caret of a field nobody is in.
+  """
+  def report_rows?(%__MODULE__{} = old, %__MODULE__{report_caret: true, focused: false} = new) do
+    old.frame.size.width != new.frame.size.width
+  end
+
+  def report_rows?(%__MODULE__{}, %__MODULE__{}), do: false
+
+  @doc """
   Where the caret's row is drawn, from the top of the field's frame:
   `%{y: top, height: line_height, content_height: all_rows}`. Follows word
   wrap and the field's own scroll, so a host can scroll its own view to keep the caret in sight.
