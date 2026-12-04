@@ -2224,14 +2224,18 @@ defmodule ScenicWidgets.TextField.Reducer do
   # A single-line field keeps a paste on its one line: the line breaks a
   # copied line carries at either end are dropped, and every other line break
   # or tab becomes a space (a title, a search, a name is one row wherever it
-  # is drawn). A multi-line field takes the paste as it is.
+  # is drawn). A multi-line field takes the paste as it is, except that a
+  # Windows ("\r\n") or old Mac ("\r") line end becomes the field's own
+  # "\n": a kept "\r" was an invisible last character on every pasted line,
+  # End stopped after it, and the text renderer broke the row there
+  # (Merlinex M-622, F-518).
   defp text_for_mode(:single_line, text) do
     text
     |> String.replace(~r/\A[\r\n]+|[\r\n]+\z/, "")
     |> String.replace(~r/\r\n|\r|\n|\t/, " ")
   end
 
-  defp text_for_mode(_mode, text), do: text
+  defp text_for_mode(_mode, text), do: String.replace(text, ~r/\r\n?/, "\n")
 
   @doc """
   Insert text at cursor position (used for paste).

@@ -61,6 +61,21 @@ defmodule ScenicWidgets.TextField.SingleLinePasteTest do
     assert text == "First line\nSecond line"
     assert state.lines == ["First line", "Second line"]
   end
+  test "a multi-line field turns pasted Windows and old Mac line ends into its own (M-622)" do
+    {text, state} = paste(field("", :multi_line), "alpha\r\nbeta\r\ngamma\rdelta\r\n")
+
+    assert text == "alpha\nbeta\ngamma\ndelta\n"
+    assert state.lines == ["alpha", "beta", "gamma", "delta", ""]
+    assert state.cursor == {5, 1}
+  end
+
+  test "a multi-line paste of CRLF lines leaves End right after each line's last letter (M-622)" do
+    {_text, state} = paste(field("", :multi_line), "alpha\r\nbeta\r\ngamma")
+
+    assert Enum.at(state.lines, 1) == "beta"
+    refute Enum.any?(state.lines, &String.contains?(&1, "\r"))
+  end
+
   test "a paste of only line breaks changes nothing and pushes no undo step (M-439)" do
     {_text, state} = paste(field("Alpha", :single_line), " one\ntwo ")
     assert State.get_text(state) == "Alpha one two "
