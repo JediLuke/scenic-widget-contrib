@@ -1576,7 +1576,13 @@ defmodule ScenicWidgets.TextField.State do
   Check if a point is on a scrollbar thumb.
   Returns :x, :y, or nil.
   Coordinates are in component-local space.
+
+  A one-line field draws no scrollbar (`Renderer`'s
+  `render_scrollbars_in_content/4`), so nothing on it is a thumb: a press
+  over where the thumb would be places the caret (Merlinex M-584).
   """
+  def scrollbar_hit_test(%__MODULE__{mode: :single_line}, _point), do: nil
+
   def scrollbar_hit_test(%__MODULE__{} = state, {x, y}) do
     alias Widgex.Scroll.ScrollState
 
