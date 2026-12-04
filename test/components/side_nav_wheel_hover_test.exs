@@ -69,6 +69,32 @@ defmodule ScenicWidgets.SideNav.WheelHoverTest do
     assert moved.pointer_row == new_row
   end
 
+  # Merlinex M-585 (F-483): the rows' hit area reaches under the vertical
+  # scrollbar, so a wheel turned with the pointer on the bar lit the row
+  # beside it, and with `pointer_row` nil (Scenic had the bar under the
+  # pointer) no leave cleared it.
+  test "a wheel turned with the pointer on the scrollbar lights no row" do
+    # 200 px wide: the bar's track is x 186..198, y 2..98.
+    for point <- [{192, 40}, {187, 90}, {197, 3}] do
+      state = State.pointer_on(tall_nav(), nil)
+      assert {:scroll_changed, scrolled} = Reducer.handle_scroll_input(state, {{0, -3}, point})
+      assert State.hover_at(scrolled, point).hovered_id == nil
+    end
+  end
+
+  test "a wheel turned just left of the scrollbar still lights the row under the pointer" do
+    point = {184, 40}
+    state = tall_nav()
+    assert {:scroll_changed, scrolled} = Reducer.handle_scroll_input(state, {{0, -3}, point})
+    assert State.hover_at(scrolled, point).hovered_id == row_under(scrolled, 40)
+  end
+
+  test "a nav too short to scroll draws no bar, so its right edge is a row's" do
+    tree = for i <- 1..3, do: %Item{id: "row-#{i}", title: "row #{i}", type: :page}
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {200, 300}), tree: tree})
+    assert State.hover_at(state, {192, 10}).hovered_id == "row-1"
+  end
+
   test "a point over no row hovers none" do
     state = tall_nav() |> State.hover_row("row-2")
     assert State.hover_at(state, {50, 10_000}).hovered_id == nil

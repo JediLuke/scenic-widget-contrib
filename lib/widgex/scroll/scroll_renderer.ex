@@ -49,6 +49,22 @@ defmodule Widgex.Scroll.ScrollRenderer do
   def padding, do: @scrollbar_padding
 
   @doc """
+  Whether `{x, y}` (the box's own coordinates) is on the vertical bar's track
+  as `render_scrollbars/3` draws it, which it does only while the content is
+  taller than the viewport. A host whose content's hit area reaches under the
+  bar (`overlay_scrollbars: true`) asks this before treating a point there as
+  the content's: a wheel turned on the bar is the bar's (Merlinex M-585).
+  """
+  @spec on_scrollbar_y?(ScrollState.t(), Frame.t(), {number, number}) :: boolean
+  def on_scrollbar_y?(%ScrollState{} = scroll, %Frame{} = frame, {x, y}) do
+    {width, height} = frame.size.box
+    track_x = width - @scrollbar_width - @scrollbar_padding
+
+    ScrollState.scrollable_y?(scroll) and x >= track_x and x <= track_x + @scrollbar_width and
+      y >= @scrollbar_padding and y <= height - @scrollbar_padding
+  end
+
+  @doc """
   Create a scrollable group with scissor clipping.
 
   The group is clipped to the frame bounds and translated by the scroll offset.

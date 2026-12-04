@@ -569,12 +569,17 @@ defmodule ScenicWidgets.SideNav.State do
   under it, as a wheel scroll moves them: the row now under it is drawn
   hovered, or none when it is over no row. A wheel sends no `:cursor_enter`
   or `:cursor_leave`, so without this the hover rides away with its row
-  (Merlinex M-253, F-186).
+  (Merlinex M-253, F-186). A point on the vertical scrollbar is the bar's,
+  not the row under it: no row is lit there (Merlinex M-585, F-483).
   """
   def hover_at(%__MODULE__{} = state, {_x, _y} = point) do
-    case hit_test(state, point) do
-      {item_id, _region} -> hover_row(state, item_id)
-      nil -> %{state | hovered_id: nil}
+    if Widgex.Scroll.ScrollRenderer.on_scrollbar_y?(state.scroll, state.frame, point) do
+      %{state | hovered_id: nil}
+    else
+      case hit_test(state, point) do
+        {item_id, _region} -> hover_row(state, item_id)
+        nil -> %{state | hovered_id: nil}
+      end
     end
   end
 
