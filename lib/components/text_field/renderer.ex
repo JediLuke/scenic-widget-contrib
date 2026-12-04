@@ -763,7 +763,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
           Primitives.text(
             g,
-            content,
+            drawn(content),
             [
               {:translate, {line_x, y_pos}},
               {:fill, state.colors.text},
@@ -776,6 +776,14 @@ defmodule ScenicWidgets.TextField.Renderer do
       end
     end)
   end
+
+  # The driver draws text codepoint by codepoint, without shaping: a
+  # combining mark (decomposed text, "e" + U+0301) lands at the pen position
+  # after its letter, half a cell to the right, or as a box in a font without
+  # the mark. Drawn composed (NFC), a Latin accent is one glyph over its
+  # letter. Only the drawing: the text the field holds, stores and reports
+  # stays as typed, and NFC keeps the grapheme count the caret maths uses.
+  defp drawn(text), do: String.normalize(text, :nfc)
 
   # An `ellipsis:` field out of focus ends its line in "…" where it meets the
   # frame's right edge, less the same padding as on the left.
@@ -921,7 +929,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       if trimmed == "" do
         graph
       else
-        Primitives.text(graph, trimmed,
+        Primitives.text(graph, drawn(trimmed),
           translate: {run_x + lead_x, y_pos},
           fill: fill,
           font_size: state.font.size,
@@ -1603,7 +1611,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       try do
         Graph.modify(g, {:text_line, line_num}, fn primitive ->
           primitive
-          |> Scenic.Primitive.put(content)
+          |> Scenic.Primitive.put(drawn(content))
           |> Scenic.Primitive.put_style(:translate, {line_x, y_pos})
         end)
       rescue
