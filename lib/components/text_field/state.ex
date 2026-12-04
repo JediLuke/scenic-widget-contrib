@@ -1179,13 +1179,10 @@ defmodule ScenicWidgets.TextField.State do
     pos = max(0, min(pos, length(graphemes) - 1))
 
     # Check if position is on a word character
-    char_at_pos = Enum.at(graphemes, pos, "")
-
-    unless word_char?(char_at_pos) do
+    unless in_word?(graphemes, pos) do
       # Try one position to the left (cursor might be after word)
       if pos > 0 do
-        char_before = Enum.at(graphemes, pos - 1, "")
-        if word_char?(char_before), do: get_word_boundaries(line, pos - 1), else: nil
+        if in_word?(graphemes, pos - 1), do: get_word_boundaries(line, pos - 1), else: nil
       else
         nil
       end
@@ -1206,13 +1203,10 @@ defmodule ScenicWidgets.TextField.State do
     pos = max(0, min(pos, length(graphemes) - 1))
 
     # Check if position is on a word character
-    char_at_pos = Enum.at(graphemes, pos, "")
-
-    unless word_char?(char_at_pos) do
+    unless in_word?(graphemes, pos) do
       # Try one position to the left (cursor might be after word)
       if pos > 0 do
-        char_before = Enum.at(graphemes, pos - 1, "")
-        if word_char?(char_before), do: extract_word_at(line, pos - 1), else: nil
+        if in_word?(graphemes, pos - 1), do: extract_word_at(line, pos - 1), else: nil
       else
         nil
       end
@@ -1227,15 +1221,27 @@ defmodule ScenicWidgets.TextField.State do
   defp find_word_start(graphemes, pos) when pos <= 0, do: 0
 
   defp find_word_start(graphemes, pos) do
-    char = Enum.at(graphemes, pos - 1, "")
-    if word_char?(char), do: find_word_start(graphemes, pos - 1), else: pos
+    if in_word?(graphemes, pos - 1), do: find_word_start(graphemes, pos - 1), else: pos
   end
 
   defp find_word_end(graphemes, pos) when pos >= length(graphemes) - 1, do: length(graphemes) - 1
 
   defp find_word_end(graphemes, pos) do
-    char = Enum.at(graphemes, pos + 1, "")
-    if word_char?(char), do: find_word_end(graphemes, pos + 1), else: pos
+    if in_word?(graphemes, pos + 1), do: find_word_end(graphemes, pos + 1), else: pos
+  end
+
+  # Whether the grapheme at 0-indexed `pos` belongs to a word: a word
+  # character, or an apostrophe (' or ’) with a word character on both sides,
+  # so "don't", "Luke’s" and "l'été" are one word while 'quoted' leaves its
+  # quotes out (UAX #29 WB6/WB7; Merlinex M-583).
+  defp in_word?(_graphemes, pos) when pos < 0, do: false
+
+  defp in_word?(graphemes, pos) do
+    char = Enum.at(graphemes, pos, "")
+
+    word_char?(char) or
+      (char in ["'", "’"] and pos > 0 and word_char?(Enum.at(graphemes, pos - 1, "")) and
+         word_char?(Enum.at(graphemes, pos + 1, "")))
   end
 
   # `u`: Unicode word characters, so an accented letter ("Ünïcödé") is part

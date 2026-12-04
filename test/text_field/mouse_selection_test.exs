@@ -153,6 +153,35 @@ defmodule ScenicWidgets.TextField.MouseSelectionTest do
       state = state |> press(pos) |> release(pos) |> press(pos) |> release(pos)
       assert copy(state) == word
     end
+
+    # Merlinex M-583: an apostrophe was a word break, so a double-click on
+    # the "d" of "don't" selected "don" and on its "t" selected "t". Between
+    # two letters ' and ’ belong to the word (UAX #29 WB6/WB7).
+    defp dclick_word(text, col) do
+      state = field(text)
+      pos = at(state, col)
+      state |> press(pos) |> release(pos) |> press(pos) |> release(pos) |> copy()
+    end
+
+    test "selects a word with an apostrophe inside it, wherever it lands" do
+      # "say don't x": don't is 5..9, the apostrophe 8.
+      for col <- [5, 7, 8, 9] do
+        assert dclick_word("say don't x", col) == "don't", "double-click on column #{col}"
+      end
+
+      assert dclick_word("Luke’s notes", 1) == "Luke’s"
+      assert dclick_word("Luke’s notes", 6) == "Luke’s"
+      assert dclick_word("à l'été", 3) == "l'été"
+      assert dclick_word("à l'été", 7) == "l'été"
+    end
+
+    test "leaves a quote at the start or end of a word out of it" do
+      # "say 'quoted' x": quoted is 6..11.
+      assert dclick_word("say 'quoted' x", 6) == "quoted"
+      assert dclick_word("say 'quoted' x", 11) == "quoted"
+      assert dclick_word("the dogs' bones", 6) == "dogs"
+      assert dclick_word("it '' x", 4) == nil
+    end
   end
 
   describe "a double-click and drag (Merlinex M-530)" do
