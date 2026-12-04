@@ -335,10 +335,12 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:noop, state}
   end
 
-  # Ctrl+X - Cut selection to clipboard (works even when unfocused)
+  # Ctrl+X - Cut selection to clipboard (works even when unfocused). A cut is
+  # an edit like Delete: it takes an undo step of its own, or Ctrl+Z skips it
+  # and the text lives on only in the clipboard (Merlinex F-452).
   def process_input(%State{selection: selection} = state, @ctrl_x) when selection != nil do
     text = get_selected_text(state)
-    new_state = delete_selection(state)
+    new_state = state |> State.push_undo() |> delete_selection()
     # Send clipboard event to parent
     {:event, {:clipboard_cut, state.id, text}, new_state}
   end

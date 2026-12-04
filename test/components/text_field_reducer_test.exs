@@ -293,6 +293,38 @@ defmodule ScenicWidgets.TextField.ReducerTest do
     end
   end
 
+  # Merlinex F-452: Ctrl+X pushed no undo step, so after a cut Ctrl+Z skipped
+  # it (or did nothing) and the text lived on only in the clipboard.
+  @ctrl_a {:key, {:key_a, 1, [:ctrl]}}
+  @ctrl_x {:key, {:key_x, 1, [:ctrl]}}
+
+  describe "direct-mode undo of a cut" do
+    test "Ctrl+A, Ctrl+X, Ctrl+Z brings the text back; Ctrl+Shift+Z cuts it again" do
+      state = %{direct_field("quick") | undo_keys: true}
+      {:noop, state} = Reducer.process_input(state, @ctrl_a)
+      assert {:event, {:clipboard_cut, :query, "quick"}, state} =
+               Reducer.process_input(state, @ctrl_x)
+
+      assert State.get_text(state) == ""
+      assert {:event, {:text_changed, _, "quick"}, state} = Reducer.process_input(state, @undo)
+      assert {:event, {:text_changed, _, ""}, _} = Reducer.process_input(state, @redo)
+    end
+
+    test "a cut right after typing is its own step, and Edit → Cut is the same" do
+      state = type(%{direct_field("ab") | undo_keys: true}, "cd")
+      state =
+        Enum.reduce(1..3, state, fn _, s ->
+          {_, s} = Reducer.process_input(s, {:key, {:key_left, 1, [:shift]}})
+          s
+        end)
+
+      {:event, {:clipboard_cut, :query, "bcd"}, state} = Reducer.process_action(state, :cut)
+      assert State.get_text(state) == "a"
+      assert State.get_text(undo(state)) == "abcd"
+      assert State.get_text(undo(undo(state))) == "ab"
+    end
+  end
+
   defp press(state, key, n) do
     Enum.reduce(1..n, state, fn _, s ->
       {:event, {:text_changed, _, _}, s} = Reducer.process_input(s, key)
