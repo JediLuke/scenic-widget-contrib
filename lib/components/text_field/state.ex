@@ -307,7 +307,14 @@ defmodule ScenicWidgets.TextField.State do
     # Calculate initial content size
     # For wrapped modes, content_height depends on display line count, not source line count
     content_width = calculate_content_width(lines, font, content_frame, wrap_mode)
-    line_height = Map.get(data, :line_height, font.size)
+    # A `line_height:` is whole pixels; anything else (a float, nil) crashes
+    # here rather than being drawn at the font size behind the host's back.
+    line_height =
+      case Map.fetch(data, :line_height) do
+        {:ok, line_height} when is_integer(line_height) and line_height > 0 -> line_height
+        :error -> font.size
+      end
+
     content_height = calculate_content_height(lines, font, line_height, content_frame, wrap_mode)
 
     viewport_buffer_lines = Map.get(data, :viewport_buffer_lines, 96)
@@ -1044,12 +1051,13 @@ defmodule ScenicWidgets.TextField.State do
   end
 
   # The `:line_height` option (pixels between baselines) when the host gave
-  # one; otherwise the font size, as before the option existed. A state built
-  # by hand (`%State{}`) has no line height and takes the font size.
+  # one; otherwise the font size, as before the option existed. `new/1` only
+  # ever stores a positive integer; a state built by hand (`%State{}`) has no
+  # line height (nil) and takes the font size.
   def line_height(%__MODULE__{line_height: line_height}) when is_integer(line_height),
     do: line_height
 
-  def line_height(%__MODULE__{font: %{size: size}}), do: size
+  def line_height(%__MODULE__{line_height: nil, font: %{size: size}}), do: size
 
   @doc """
   Convert a click position (x, y) relative to the component frame to cursor position (line, col).

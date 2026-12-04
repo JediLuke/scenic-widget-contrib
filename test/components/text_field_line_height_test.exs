@@ -52,6 +52,13 @@ defmodule ScenicWidgets.TextField.LineHeightTest do
     assert {4, _} = State.click_to_cursor(field(5, []), {20, 79})
   end
 
+  test "a line_height that is not a whole number of pixels crashes" do
+    # It used to be drawn at the font size without a word (review of M-168).
+    assert_raise CaseClauseError, fn -> field(5, line_height: 22.5) end
+    assert_raise CaseClauseError, fn -> field(5, line_height: nil) end
+    assert_raise CaseClauseError, fn -> field(5, line_height: 0) end
+  end
+
   defp field(lines, opts) do
     data = %{
       id: :body_field,
