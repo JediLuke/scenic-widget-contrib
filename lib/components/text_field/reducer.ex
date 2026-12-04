@@ -1908,12 +1908,15 @@ defmodule ScenicWidgets.TextField.Reducer do
   # Word boundaries are the ones the word-wise cursor movement uses: skip any
   # run of spaces, then the run of non-spaces. Deleting a word and stepping
   # over one therefore agree about where words begin.
+  # With no word left on the caret's line (the caret at its start, or at its
+  # end for Ctrl+Delete) the line break is what goes, as with the plain key
+  # (gedit, a browser textarea; Merlinex F-489).
   defp delete_word_before_cursor(%State{cursor: {line, col}} = state) do
     text = Enum.at(state.lines, line - 1, "")
     target = word_start(String.graphemes(text), col - 1) + 1
 
     if target == col do
-      state
+      delete_before_cursor(state)
     else
       replace_span(state, line, target, col)
     end
@@ -1924,7 +1927,7 @@ defmodule ScenicWidgets.TextField.Reducer do
     target = word_end(String.graphemes(text), col - 1) + 1
 
     if target == col do
-      state
+      delete_at_cursor(state)
     else
       replace_span(state, line, col, target)
     end

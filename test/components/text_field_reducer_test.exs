@@ -362,4 +362,60 @@ defmodule ScenicWidgets.TextField.ReducerTest do
     assert {:insert, "\t", :at_cursor} =
              Reducer.input_to_buffer_action(state, {:key, {:key_tab, 1, []}})
   end
+
+  # Merlinex F-489: at a line's start Ctrl+Backspace, and at a line's end
+  # Ctrl+Delete, found no word on the caret's line and did nothing. Like
+  # gedit or a browser textarea they now take the line break, as the plain
+  # key does there; mid-line they still take a word.
+  describe "Ctrl+Backspace and Ctrl+Delete at a line boundary" do
+    defp multi_line_field(text, cursor) do
+      state = direct_field(text)
+      %{state | mode: :multi_line, lines: String.split(text, "\n"), cursor: cursor, undo_keys: true}
+    end
+
+    test "Ctrl+Backspace at a line's start joins it onto the line above" do
+      state = multi_line_field("alpha beta\ngamma", {2, 1})
+
+      assert {:event, {:text_changed, :query, "alpha betagamma"}, state} =
+               Reducer.process_input(state, {:key, {:key_backspace, 1, [:ctrl]}})
+
+      assert state.cursor == {1, 11}
+      assert State.get_text(undo(state)) == "alpha beta\ngamma"
+    end
+
+    test "Ctrl+Delete at a line's end joins the line below onto it" do
+      state = multi_line_field("alpha beta\ngamma", {1, 11})
+
+      assert {:event, {:text_changed, :query, "alpha betagamma"}, state} =
+               Reducer.process_input(state, {:key, {:key_delete, 1, [:ctrl]}})
+
+      assert state.cursor == {1, 11}
+      assert State.get_text(undo(state)) == "alpha beta\ngamma"
+    end
+
+    test "at the text's very start and end they still do nothing" do
+      state = multi_line_field("alpha\nbeta", {1, 1})
+
+      assert {:event, {:text_changed, :query, "alpha\nbeta"}, _} =
+               Reducer.process_input(state, {:key, {:key_backspace, 1, [:ctrl]}})
+
+      state = multi_line_field("alpha\nbeta", {2, 5})
+
+      assert {:event, {:text_changed, :query, "alpha\nbeta"}, _} =
+               Reducer.process_input(state, {:key, {:key_delete, 1, [:ctrl]}})
+    end
+
+    test "mid-line they still take a word, not the line break" do
+      state = multi_line_field("alpha beta\ngamma delta", {2, 7})
+
+      assert {:event, {:text_changed, :query, "alpha beta\ndelta"}, _} =
+               Reducer.process_input(state, {:key, {:key_backspace, 1, [:ctrl]}})
+
+      state = multi_line_field("alpha beta\ngamma", {1, 1})
+
+      assert {:event, {:text_changed, :query, "beta\ngamma"}, _} =
+               Reducer.process_input(state, {:key, {:key_delete, 1, [:ctrl]}})
+    end
+  end
+
 end
