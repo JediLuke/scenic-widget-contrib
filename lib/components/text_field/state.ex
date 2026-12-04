@@ -359,7 +359,7 @@ defmodule ScenicWidgets.TextField.State do
       auto_indent: Map.get(data, :auto_indent, true),
       wrap_mode: wrap_mode,
       scroll:
-        init_scroll(content_frame,
+        init_scroll(scroll_viewport(content_frame),
           direction: scroll_direction,
           content_height: content_height,
           content_width: content_width,
@@ -422,6 +422,14 @@ defmodule ScenicWidgets.TextField.State do
     }
     # If first_visible_line is provided, adjust scroll to show that line at the top
     |> maybe_restore_scroll_position(data, content_frame)
+  end
+
+  # The scroll's viewport is at least 1 x 1, as `recalculate_scroll_viewport/1`
+  # keeps it on a resize: a field made with no room (a host's 0-wide frame,
+  # Merlinex M-575) otherwise divides by a 0 viewport when it draws its
+  # scrollbar thumbs, on every key.
+  defp scroll_viewport(%Widgex.Frame{size: size} = frame) do
+    %{frame | size: Widgex.Structs.Dimensions.new({max(size.width, 1), max(size.height, 1)})}
   end
 
   defp normalize_folds(%MapSet{} = folds), do: folds
