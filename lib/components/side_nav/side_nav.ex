@@ -816,8 +816,17 @@ defmodule ScenicWidgets.SideNav do
 
     if point_in_frame?(state.frame, x, y) do
       case Reducer.handle_scroll_input(state, payload) do
-        {:scroll_changed, new_state} ->
-          graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+        {:scroll_changed, scrolled} ->
+          # The rows moved under a pointer that did not: the hover goes to the
+          # row now under it. Drawn in two steps because the renderizer draws
+          # one kind of change per call (scroll, then hover).
+          new_state = State.hover_at(scrolled, {x, y})
+
+          graph =
+            scene.assigns.graph
+            |> Renderizer.update_render(state, scrolled)
+            |> Renderizer.update_render(scrolled, new_state)
+
           scene = scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
 
           # Scrolling moves every row on screen, so the positions published to
