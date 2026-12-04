@@ -153,9 +153,11 @@ defmodule ScenicWidgets.TextField.Reducer do
   # line a selection touches, as Quillex's buffer does with the store-backed
   # path's `{:unindent, tab_width}`. The caret and the selection's ends move
   # left with their text. Before this no direct-mode clause matched it and the
-  # key did nothing (Merlinex M-592, F-490).
+  # key did nothing (Merlinex M-592, F-490). A host that walks its fields
+  # with Shift+Tab turns this off (`shift_tab_unindents: false`) and the key
+  # does nothing here again (Merlinex M-613, F-509).
   def process_input(
-        %State{focused: true, mode: :multi_line} = state,
+        %State{focused: true, mode: :multi_line, shift_tab_unindents: true} = state,
         {:key, {:key_tab, key_state, [:shift]}}
       )
       when key_state > 0 do

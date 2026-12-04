@@ -82,6 +82,12 @@ defmodule ScenicWidgets.TextField.State do
     # a host that scrolls the field can keep the caret in view (the
     # `report_caret:` option, Merlinex M-53)
     :report_caret,
+    # Shift+Tab in a multi-line field unindents (the default, Merlinex M-592).
+    # A host that walks its fields with Tab and Shift+Tab sets
+    # `shift_tab_unindents: false`: the field then leaves the key alone, so
+    # one press walks and does not also change the text of the field it
+    # leaves (Merlinex M-613, F-509)
+    :shift_tab_unindents,
     # A single-line field that is not focused draws its text from the start,
     # cut with "…" where it no longer fits, instead of wherever the editor
     # last scrolled it (`ellipsis:` option, Merlinex M-37). Focus draws the
@@ -339,6 +345,7 @@ defmodule ScenicWidgets.TextField.State do
       click_shield: Map.get(data, :click_shield, false),
       key_shield: Map.get(data, :key_shield, false),
       report_caret: Map.get(data, :report_caret, false),
+      shift_tab_unindents: Map.get(data, :shift_tab_unindents, true),
       ellipsis: Map.get(data, :ellipsis, false),
       hit_test_press: Map.get(data, :hit_test_press, false),
       backspace_on_empty: Map.get(data, :backspace_on_empty, false),

@@ -19,6 +19,7 @@ defmodule ScenicWidgets.TextField.UnindentTest do
         input_mode: :direct,
         initial_text: text,
         focused: true,
+        shift_tab_unindents: Keyword.get(opts, :shift_tab_unindents, true),
         font: %{
           name: :ibm_plex_mono,
           size: 16,
@@ -99,5 +100,22 @@ defmodule ScenicWidgets.TextField.UnindentTest do
     state = at("    x", {1, 5}, mode: :single_line)
 
     assert {:event, {:tab_pressed, :body, true}, ^state} = shift_tab(state)
+  end
+
+  # A host that walks its fields with Shift+Tab (TodoMe's Description) turns
+  # the unindent off: the field leaves its text, caret and selection alone and
+  # the key is the host's (Merlinex M-613, F-509).
+  test "with shift_tab_unindents: false the key changes nothing in the field" do
+    state = at("    alpha\n    beta", {1, 1}, selection: {{1, 1}, {2, 9}}, shift_tab_unindents: false)
+
+    refute match?({:event, _, _}, shift_tab(state))
+    {_, after_key} = shift_tab(state)
+    assert State.get_text(after_key) == "    alpha\n    beta"
+    assert after_key.cursor == {1, 1}
+    assert after_key.selection == {{1, 1}, {2, 9}}
+  end
+
+  test "the default still unindents" do
+    assert at("x", {1, 1}).shift_tab_unindents == true
   end
 end
