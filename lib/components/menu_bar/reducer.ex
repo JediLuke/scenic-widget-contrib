@@ -307,13 +307,24 @@ defmodule ScenicWidgets.MenuBar.Reducer do
     outside_menu_bar && outside_dropdown
   end
   
-  def handle_escape(%State{} = state) do
-    # Close any open menus on escape key
-    if state.active_menu do
-      %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
-    else
-      state
-    end
+  @doc """
+  Escape closes the innermost open level (Merlinex M-540, F-443), as GTK,
+  Windows and macOS menus do: the deepest open sub-menu first, lighting its
+  header in the level it was opened from (as Left does), and the menu itself
+  only when no sub-menu is open. With no menu open, nothing changes.
+  """
+  def handle_escape(%State{active_menu: nil} = state), do: state
+
+  def handle_escape(%State{active_sub_menus: sub_menus} = state) when map_size(sub_menus) == 0 do
+    %{state | active_menu: nil, hovered_item: nil, hovered_dropdown: nil, active_sub_menus: %{}}
+  end
+
+  def handle_escape(%State{active_sub_menus: sub_menus} = state) do
+    # The open sub-menus are a chain, each keyed by the level it was opened
+    # from: the deepest is the one that opened nothing itself.
+    deepest = sub_menus |> Map.values() |> Enum.find(&(not Map.has_key?(sub_menus, &1)))
+    parent = parent_level(state, deepest)
+    %{state | hovered_dropdown: {parent, deepest}, active_sub_menus: Map.delete(sub_menus, parent)}
   end
 
   @doc """
