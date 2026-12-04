@@ -194,6 +194,20 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene}
   end
 
+  def handle_put({:reveal, item_id}, scene) do
+    state = scene.assigns.state
+    new_state = Api.reveal(state, item_id)
+
+    graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+
+    scene =
+      scene
+      |> assign(state: new_state, graph: graph)
+      |> push_graph(graph)
+
+    {:noreply, scene}
+  end
+
   def handle_put({:deselect, item_ids}, scene) when is_list(item_ids) do
     state = scene.assigns.state
     new_state = Api.deselect(state, item_ids)

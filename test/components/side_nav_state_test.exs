@@ -310,6 +310,37 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert kept.selected_ids == MapSet.new(["file-2", "file-3"])
   end
 
+  test "a host revealing a row out of view makes it current and scrolls it into view (Merlinex M-463)" do
+    rows = for n <- 1..30, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
+    tree = [%Item{id: "dir", title: "dir", type: :group, children: rows}]
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {120, 200}), tree: tree, active_id: "dir"})
+    state = State.toggle_expanded(state, "dir")
+    assert state.scroll.offset_y == 0
+
+    %{y: y, height: height} = state.item_bounds["file-28"]
+    assert y + height > 200
+
+    revealed = Api.reveal(state, "file-28")
+    assert revealed.active_id == "file-28"
+    assert revealed.scroll.offset_y >= y + height - 200
+    assert revealed.scroll.offset_y <= y
+    # Vertical only: the row's fixed width never scrolls a narrow frame sideways.
+    assert revealed.scroll.offset_x == 0
+
+    # A row already in view scrolls nothing.
+    back = Api.reveal(%{revealed | scroll: state.scroll}, "file-2")
+    assert back.scroll.offset_y == 0
+
+    # A row its tree does not hold yet is made current, unscrolled.
+    early = Api.reveal(state, "not-yet")
+    assert early.active_id == "not-yet"
+    assert early.scroll.offset_y == 0
+
+    # Inside a collapsed group: the group opens and the row is scrolled to.
+    folded = State.toggle_expanded(state, "dir")
+    assert Api.reveal(folded, "file-28").scroll.offset_y >= y + height - 200
+  end
+
   test "a host making a row's group active leaves the selection on the row (Merlinex M-261)" do
     rows = for n <- 1..3, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
 

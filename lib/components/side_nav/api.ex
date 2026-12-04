@@ -110,6 +110,32 @@ defmodule ScenicWidgets.SideNav.Api do
   end
 
   @doc """
+  Make a row current and scroll it into view: the host saying "show the user
+  this row" (a `{:reveal, id}` put), e.g. after a gesture elsewhere on the
+  screen named it (Merlinex M-463: a card's "in: List" chip). As
+  `set_active/2`, plus the scroll a keyboard move to the row makes: vertical
+  only, so a narrow frame is not scrolled sideways by the row's fixed width.
+  """
+  def reveal(%State{} = state, item_id) do
+    state
+    |> set_active(item_id)
+    |> scroll_row_into_view(item_id)
+  end
+
+  # A row the host names before its refreshed tree holds it (a List created
+  # a moment ago) has no bounds yet, as in `set_active/2`: it is made current
+  # and its row shows lit when the tree arrives, unscrolled.
+  defp scroll_row_into_view(%State{} = state, item_id) do
+    case Map.get(state.item_bounds, item_id) do
+      nil ->
+        state
+
+      %{x: x, y: y, height: height} ->
+        %{state | scroll: scroll_to_show(state.scroll, {x, y, 1, height}, 4)}
+    end
+  end
+
+  @doc """
   Take rows out of the selection: the host saying "these rows no longer
   stand for anything current" (a `{:deselect, ids}` put), e.g. a document
   row whose document was closed. Ids not selected are ignored; the active
