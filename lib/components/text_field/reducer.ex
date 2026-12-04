@@ -658,7 +658,8 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # Shift+press inside a focused field: select from the selection's anchor
   # (or the caret) to the pressed point, as GTK and browsers do; a drag with
-  # the button held goes on extending from that anchor (Merlinex M-529).
+  # the button held goes on extending from that anchor (Merlinex M-529). The
+  # caret is drawn on the row pressed, as for a plain press (M-616, M-612).
   defp handle_click_focus(%State{focused: true} = state, pos, [_ | _] = mods) do
     if :shift in mods and State.point_inside?(state, pos) do
       head = State.click_to_cursor(state, pos)
@@ -672,6 +673,7 @@ defmodule ScenicWidgets.TextField.Reducer do
       new_state = %{
         state
         | cursor: head,
+          goal_display_col: State.click_goal(state, pos),
           selection: if(head == anchor, do: nil, else: {anchor, head}),
           text_drag: true,
           text_drag_start: anchor,
