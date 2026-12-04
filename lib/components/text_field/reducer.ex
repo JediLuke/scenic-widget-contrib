@@ -148,6 +148,27 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:event, {:tab_pressed, state.id, :shift in mods}, state}
   end
 
+  # Shift+Tab in a multi-line field takes one indentation unit (a leading
+  # tab, or up to tab_width leading spaces) off the caret's line, or off every
+  # line a selection touches, as Quillex's buffer does with the store-backed
+  # path's `{:unindent, tab_width}`. The caret and the selection's ends move
+  # left with their text. Before this no direct-mode clause matched it and the
+  # key did nothing (Merlinex M-592, F-490).
+  def process_input(
+        %State{focused: true, mode: :multi_line} = state,
+        {:key, {:key_tab, key_state, [:shift]}}
+      )
+      when key_state > 0 do
+    removed = unindent_amounts(state)
+
+    if Enum.all?(removed, fn {_line, n} -> n == 0 end) do
+      {:noop, state}
+    else
+      new_state = state |> State.push_undo() |> unindent(removed)
+      {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
+    end
+  end
+
   # Escape key - emit :escape_pressed event for parent to handle (close dialogs, etc.)
   #
   # The key is `:key_esc`. That is what the driver emits (scenic_driver_local
@@ -2087,6 +2108,55 @@ defmodule ScenicWidgets.TextField.Reducer do
             folds: reconcile_folds(state, new_lines)
         }
     end
+  end
+
+  # The lines Shift+Tab unindents, each with how many characters it loses:
+  # the caret's line, or the lines a selection touches (a selection that ends
+  # at column 1 of a line leaves that line out, as editors do).
+  defp unindent_amounts(%State{lines: lines, cursor: {line, _col}, selection: selection, tab_width: tab_width}) do
+    range =
+      case selection do
+        nil ->
+          line..line
+
+        {a, b} ->
+          {{first, _}, {last, last_col}} = normalize_selection(a, b)
+          if last > first and last_col == 1, do: first..(last - 1), else: first..last
+      end
+
+    Map.new(range, fn n -> {n, indent_unit(Enum.at(lines, n - 1), tab_width)} end)
+  end
+
+  defp indent_unit("\t" <> _rest, _tab_width), do: 1
+
+  defp indent_unit(text, tab_width) do
+    spaces = String.length(text) - String.length(String.trim_leading(text, " "))
+    min(spaces, tab_width)
+  end
+
+  defp unindent(%State{lines: lines} = state, removed) do
+    new_lines =
+      lines
+      |> Enum.with_index(1)
+      |> Enum.map(fn {text, n} -> String.slice(text, Map.get(removed, n, 0)..-1//1) end)
+
+    shift = fn {n, col} -> {n, max(1, col - Map.get(removed, n, 0))} end
+
+    selection =
+      case state.selection do
+        nil -> nil
+        {a, b} -> {shift.(a), shift.(b)}
+      end
+
+    %{
+      state
+      | lines: new_lines,
+        cursor: shift.(state.cursor),
+        selection: selection,
+        folds: reconcile_folds(state, new_lines)
+    }
+    |> update_scroll_content_size()
+    |> State.ensure_cursor_visible()
   end
 
   @doc """
