@@ -74,6 +74,10 @@ defmodule ScenicWidgets.SideNav.State do
     :escape_releases_keys,
     # Currently hovered item (for hover effects)
     :hovered_id,
+    # The row Scenic last sent a hit-tested `:cursor_pos` to: the row Scenic
+    # believes the pointer is over, which a wheel scroll does not change while
+    # it moves `hovered_id` to the row now under the pointer (`hover_at/2`).
+    :pointer_row,
     # MapSet of expanded node IDs
     :expanded,
     # Widgex.Scroll.ScrollState for scrolling
@@ -531,13 +535,27 @@ defmodule ScenicWidgets.SideNav.State do
   end
 
   @doc """
-  The pointer left `item_id`'s row. Only a leave from the row that still holds
-  the hover clears it: Scenic sends the leave after the `:cursor_pos` for
-  whatever the pointer moved onto, so when it moved onto another row of ours
-  that row already holds the hover and keeps it.
+  The pointer left `item_id`'s row. Scenic sends the leave after the
+  `:cursor_pos` for whatever the pointer moved onto, so when it moved onto
+  another row of ours that row already holds the hover and keeps it. When
+  `item_id` is still the row Scenic last sent a `:cursor_pos` to, nothing of
+  ours took the pointer: it went off the nav, and no row stays lit, also not
+  the row a wheel scroll lit under it since (Merlinex M-571, F-471). A leave
+  from the row that holds the hover clears it either way.
   """
+  def leave_row(%__MODULE__{pointer_row: item_id} = state, item_id),
+    do: %{state | hovered_id: nil, pointer_row: nil}
+
   def leave_row(%__MODULE__{hovered_id: item_id} = state, item_id), do: %{state | hovered_id: nil}
   def leave_row(%__MODULE__{} = state, _item_id), do: state
+
+  @doc """
+  Scenic sent a hit-tested `:cursor_pos` for `item_id`'s row (`nil`: for
+  something of ours that is no row): that is where the pointer is, and the row
+  is drawn hovered as `hover_row/2` says.
+  """
+  def pointer_on(%__MODULE__{} = state, nil), do: %{state | pointer_row: nil, hovered_id: nil}
+  def pointer_on(%__MODULE__{} = state, item_id), do: hover_row(%{state | pointer_row: item_id}, item_id)
 
   @doc """
   The pointer moved over `item_id`'s row: it is drawn hovered, unless the

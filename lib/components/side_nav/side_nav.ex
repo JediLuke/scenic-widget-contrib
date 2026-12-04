@@ -514,30 +514,12 @@ defmodule ScenicWidgets.SideNav do
 
   # Handle cursor position for hover effects (via hit-tested primitive)
   defp handle_pressed_input({:cursor_pos, _coords}, {:row_click, item_id}, scene) do
-    state = scene.assigns.state
-    new_state = State.hover_row(state, item_id)
-
-    if new_state != state do
-      graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
-      scene = scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
-      {:noreply, scene}
-    else
-      {:noreply, scene}
-    end
+    put_pointer(scene, State.pointer_on(scene.assigns.state, item_id))
   end
 
   # Cursor not over any row - clear hover.
   defp handle_pressed_input({:cursor_pos, _coords}, _context, scene) do
-    state = scene.assigns.state
-    new_state = %{state | hovered_id: nil}
-
-    if new_state != state do
-      graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
-      scene = scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
-      {:noreply, scene}
-    else
-      {:noreply, scene}
-    end
+    put_pointer(scene, State.pointer_on(scene.assigns.state, nil))
   end
 
   # The pointer left the hovered row. Scenic sends `:cursor_leave` to the scene
@@ -547,15 +529,7 @@ defmodule ScenicWidgets.SideNav do
   # nav learns the pointer went off it (onto the host's river, a dialog, or out
   # of the window), so no row stays lit there.
   defp handle_pressed_input({:cursor_leave, _coords}, {:row_click, item_id}, scene) do
-    state = scene.assigns.state
-    new_state = State.leave_row(state, item_id)
-
-    if new_state != state do
-      graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
-      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
-    else
-      {:noreply, scene}
-    end
+    put_pointer(scene, State.leave_row(scene.assigns.state, item_id))
   end
 
   # Handle click on CHEVRON - toggle expand/collapse
@@ -848,6 +822,19 @@ defmodule ScenicWidgets.SideNav do
   # state.frame's pin for a component placed by a root scene.
   # Requested positional input arrives already transformed into this component's
   # local coordinates; frame.pin is expressed in the parent scene.
+  # Where the pointer is changed: a new hover is drawn, a new `pointer_row`
+  # alone is only kept.
+  defp put_pointer(scene, %State{hovered_id: hovered} = new_state) do
+    state = scene.assigns.state
+
+    if state.hovered_id != hovered do
+      graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+      {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+    else
+      {:noreply, assign(scene, state: new_state)}
+    end
+  end
+
   defp point_in_frame?(%{size: %{width: w, height: h}}, x, y) do
     x >= 0 and x <= w and y >= 0 and y <= h
   end

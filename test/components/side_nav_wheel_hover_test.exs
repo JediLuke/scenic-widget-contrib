@@ -35,6 +35,38 @@ defmodule ScenicWidgets.SideNav.WheelHoverTest do
     refute after_scroll.hovered_id == before
   end
 
+  # Merlinex M-571 (F-471): Scenic still has the pointer over the row it last
+  # sent a :cursor_pos to, so the first move after the wheel sends a leave for
+  # that row, not for the row the wheel lit.
+  test "after a wheel scroll a leave from the row Scenic had the pointer on clears the hover" do
+    point = {50, 40}
+    state = tall_nav()
+    on_row = State.pointer_on(state, row_under(state, 40))
+    assert {:scroll_changed, scrolled} = Reducer.handle_scroll_input(on_row, {{0, -3}, point})
+    lit = State.hover_at(scrolled, point)
+    refute lit.hovered_id in [nil, on_row.pointer_row]
+
+    # The pointer goes straight off the nav: no :cursor_pos of ours first.
+    left = State.leave_row(lit, on_row.pointer_row)
+    assert left.hovered_id == nil
+    assert left.pointer_row == nil
+  end
+
+  test "after a wheel scroll a move onto a row keeps that row lit through the old row's leave" do
+    point = {50, 40}
+    state = tall_nav()
+    old_row = row_under(state, 40)
+    assert {:scroll_changed, scrolled} =
+             Reducer.handle_scroll_input(State.pointer_on(state, old_row), {{0, -3}, point})
+
+    lit = State.hover_at(scrolled, point)
+    new_row = row_under(scrolled, 42)
+    # Scenic sends the :cursor_pos for the row moved onto, then the old row's leave.
+    moved = lit |> State.pointer_on(new_row) |> State.leave_row(old_row)
+    assert moved.hovered_id == new_row
+    assert moved.pointer_row == new_row
+  end
+
   test "a point over no row hovers none" do
     state = tall_nav() |> State.hover_row("row-2")
     assert State.hover_at(state, {50, 10_000}).hovered_id == nil
