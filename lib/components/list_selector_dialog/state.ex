@@ -178,6 +178,21 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   end
 
   @doc """
+  The host's new frame (its window was resized): centres the dialog in it,
+  keeping the selection and the scroll (Merlinex M-579).
+  """
+  def put_frame(%__MODULE__{dimensions: dims} = state, frame) do
+    {vp_width, vp_height} = get_size(frame)
+
+    %{
+      state
+      | frame: frame,
+        dialog_x: (vp_width - dims.dialog_width) / 2,
+        dialog_y: (vp_height - dims.dialog_height) / 2
+    }
+  end
+
+  @doc """
   Gets the currently selected item, or nil if nothing selected.
   """
   def selected_item(%__MODULE__{selected_index: nil}), do: nil
