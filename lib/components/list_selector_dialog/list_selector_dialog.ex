@@ -113,13 +113,19 @@ defmodule ScenicWidgets.ListSelectorDialog do
   end
 
   # New items from the host: `Scenic.Scene.put_child(host, id, %{items: …})`
-  # (handle_put), or the host's graph pushed again with new data
-  # (handle_update, which also brings the host's frame: a resized window
+  # (handle_put; `%{frame: …}` alone recentres it), or the host's graph
+  # pushed again with new data (handle_update, which also brings the host's frame: a resized window
   # centres the dialog again, Merlinex M-579). Either keeps the selection
   # and the scroll.
   @impl Scenic.Scene
   def handle_put(%{items: items}, scene) do
     {:noreply, update_and_render(scene, State.put_items(scene.assigns.state, items))}
+  end
+
+  # Only a new frame (the host's window was resized), by `put_child`: centre
+  # the dialog in it and keep the rows, the selection and the scroll.
+  def handle_put(%{frame: frame}, scene) do
+    {:noreply, update_and_render(scene, State.put_frame(scene.assigns.state, frame))}
   end
 
   @impl Scenic.Scene
