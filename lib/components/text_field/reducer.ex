@@ -1894,6 +1894,26 @@ defmodule ScenicWidgets.TextField.Reducer do
     State.ensure_cursor_visible(%{state | cursor: {length(lines), String.length(List.last(lines)) + 1}})
   end
 
+  # Under wrap, Home and End go to the ends of the caret's drawn ROW, as
+  # Up/Down move by it (a browser textarea, GTK's TextView); on a paragraph's
+  # middle row the source line's ends are rows away (Merlinex M-598, F-494).
+  # The row is the one a run of Up/Down remembers, else the cursor's own.
+  defp move_cursor(%State{wrap_mode: wrap_mode} = state, edge)
+       when edge in [:line_start, :line_end] and wrap_mode != :none do
+    alias ScenicWidgets.TextField.Renderer
+
+    {row, _goal} = active_display(state) || Renderer.source_to_display_cursor(state, state.cursor)
+
+    col =
+      case edge do
+        :line_start -> 1
+        :line_end -> String.length(Renderer.display_row_text(state, row)) + 1
+      end
+
+    cursor = Renderer.display_to_source_cursor(state, {row, col})
+    State.ensure_cursor_visible(%{state | cursor: cursor, goal_display_col: {cursor, {row, col}}})
+  end
+
   defp move_cursor(%State{cursor: {line, _col}} = state, :line_start) do
     new_state = %{state | cursor: {line, 1}}
     State.ensure_cursor_visible(new_state)
