@@ -1732,12 +1732,22 @@ defmodule ScenicWidgets.TextField.State do
   Push current state onto undo stack before making a change.
   Call this BEFORE modifying lines/cursor, not after.
   Clears the redo stack (new changes invalidate redo history).
+
+  A snapshot holds the selection with the text and the caret: an edit that
+  keeps a selection (Shift+Tab over selected lines) would otherwise leave its
+  selection on the text Ctrl+Z brings back, a range nobody chose, and the
+  next key would replace it (Merlinex F-504).
   """
   def push_undo(
-        %__MODULE__{lines: lines, cursor: cursor, undo_stack: stack, undo_max_size: max_size} =
-          state
+        %__MODULE__{
+          lines: lines,
+          cursor: cursor,
+          selection: selection,
+          undo_stack: stack,
+          undo_max_size: max_size
+        } = state
       ) do
-    snapshot = {lines, cursor}
+    snapshot = {lines, cursor, selection}
     new_stack = [snapshot | stack] |> Enum.take(max_size)
     %{state | undo_stack: new_stack, redo_stack: [], undo_group: nil}
   end
@@ -1802,19 +1812,21 @@ defmodule ScenicWidgets.TextField.State do
 
   def undo(
         %__MODULE__{
-          undo_stack: [{prev_lines, prev_cursor} | rest],
+          undo_stack: [{prev_lines, prev_cursor, prev_selection} | rest],
           lines: curr_lines,
           cursor: curr_cursor,
+          selection: curr_selection,
           redo_stack: redo
         } = state
       ) do
     # Push current state onto redo stack before restoring
-    redo_snapshot = {curr_lines, curr_cursor}
+    redo_snapshot = {curr_lines, curr_cursor, curr_selection}
 
     new_state = %{
       state
       | lines: prev_lines,
         cursor: prev_cursor,
+        selection: prev_selection,
         undo_stack: rest,
         redo_stack: [redo_snapshot | redo],
         undo_group: nil
@@ -1830,19 +1842,21 @@ defmodule ScenicWidgets.TextField.State do
 
   def redo(
         %__MODULE__{
-          redo_stack: [{next_lines, next_cursor} | rest],
+          redo_stack: [{next_lines, next_cursor, next_selection} | rest],
           lines: curr_lines,
           cursor: curr_cursor,
+          selection: curr_selection,
           undo_stack: undo
         } = state
       ) do
     # Push current state onto undo stack before restoring
-    undo_snapshot = {curr_lines, curr_cursor}
+    undo_snapshot = {curr_lines, curr_cursor, curr_selection}
 
     new_state = %{
       state
       | lines: next_lines,
         cursor: next_cursor,
+        selection: next_selection,
         redo_stack: rest,
         undo_stack: [undo_snapshot | undo],
         undo_group: nil

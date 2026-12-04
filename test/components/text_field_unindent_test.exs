@@ -74,6 +74,27 @@ defmodule ScenicWidgets.TextField.UnindentTest do
              Reducer.process_input(s, {:key, {:key_z, 1, [:ctrl]}})
   end
 
+  test "Ctrl+Z after Shift+Tab over a selection puts the selection back with the text, so the next key replaces what the user selected (F-504)" do
+    text = "    alpha\n    beta"
+    state = %{at(text, {2, 9}, selection: {{1, 1}, {2, 9}}) | undo_keys: true}
+    ctrl_z = {:key, {:key_z, 1, [:ctrl]}}
+
+    {:event, {:text_changed, :body, "alpha\nbeta"}, s} = shift_tab(state)
+    assert s.selection == {{1, 1}, {2, 5}}
+
+    assert {:event, {:text_changed, :body, ^text}, undone} = Reducer.process_input(s, ctrl_z)
+    assert undone.selection == {{1, 1}, {2, 9}}
+    assert undone.cursor == {2, 9}
+
+    assert {:event, {:text_changed, :body, "Q"}, _} =
+             Reducer.process_input(%{undone | focus_time: nil}, {:codepoint, {"Q", []}})
+
+    assert {:event, {:text_changed, :body, "alpha\nbeta"}, redone} =
+             Reducer.process_input(undone, {:key, {:key_z, 1, [:ctrl, :shift]}})
+
+    assert redone.selection == {{1, 1}, {2, 5}}
+  end
+
   test "a one-line field still hands Shift+Tab to its host" do
     state = at("    x", {1, 5}, mode: :single_line)
 
