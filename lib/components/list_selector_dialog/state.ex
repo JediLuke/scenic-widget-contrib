@@ -182,7 +182,10 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   holds an item with the selected one's id at another index, that index is
   selected and the list scrolls by as many rows, so the row stays where it
   was drawn (the hover is dropped: the next pointer move finds it again).
-  An item no longer in the list leaves the clamped index, as without the key.
+  When the selected item is no longer in the list, nothing is selected (and
+  the hover is dropped), so Enter or Space acts on nothing until the user
+  picks a row again: a neighbour lit in its place would be a row the user
+  never chose (Merlinex F-503).
   """
   def put_items(%__MODULE__{selected_index: nil} = state, items) when is_list(items) do
     %{state | items: items}
@@ -198,7 +201,7 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
 
     case Enum.find_index(items, &(Map.fetch!(&1, key) == id)) do
       nil ->
-        set_selected(%{state | items: items}, idx)
+        %{state | items: items, selected_index: nil, hover_index: nil}
 
       ^idx ->
         %{state | items: items}

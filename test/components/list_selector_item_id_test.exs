@@ -36,10 +36,27 @@ defmodule ScenicWidgets.ListSelectorItemIdTest do
     assert State.selected_item(s).checked
   end
 
-  test "the highlighted item gone keeps the clamped index" do
+  # Merlinex F-503: lighting a neighbour would let the next Space tick a row
+  # the user never chose, so nothing is lit until they arrow again.
+  test "the highlighted item gone clears the highlight, so Space and Enter tick nothing" do
     s = State.set_selected(state(~w(Bravo Charlie Delta)), 2)
     s = State.put_items(s, rows(~w(Bravo Charlie)))
-    assert s.selected_index == 1
+    assert s.selected_index == nil
+    assert State.selected_item(s) == nil
+  end
+
+  test "the highlighted item gone from the middle lights no neighbour" do
+    s = State.set_selected(state(~w(Alpha Bravo Charlie)), 2)
+    s = State.put_items(s, rows(~w(Alpha Alpha2 Bravo)))
+    assert s.selected_index == nil
+    assert s.hover_index == nil
+  end
+
+  test "after the highlight is cleared, Down lights the first row again" do
+    s = State.set_selected(state(~w(Bravo Charlie Delta)), 1)
+    s = State.put_items(s, rows(~w(Bravo Delta)))
+    assert s.selected_index == nil
+    assert selected_name(State.select_next(s)) == "Bravo"
   end
 
   test "the list scrolls with the highlighted item, so it stays on the row where it was drawn" do
