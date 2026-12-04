@@ -161,6 +161,19 @@ defmodule ScenicWidgets.TextField.Reducer do
     {:event, {:escape_pressed, state.id}, state}
   end
 
+  # Backspace in an empty single-line field that asked for it
+  # (`backspace_on_empty: true`): nothing to delete, so the host hears
+  # `{:backspace_on_empty, id}` (a tag field takes off its last chip, Merlinex
+  # M-548). The press only, not a repeat: a held Backspace that has just
+  # emptied the field doesn't go on to act on the host.
+  def process_input(
+        %State{focused: true, mode: :single_line, backspace_on_empty: true, lines: [""]} =
+          state,
+        {:key, {:key_backspace, 1, []}}
+      ) do
+    {:event, {:backspace_on_empty, state.id}, state}
+  end
+
   # Backspace - delete selection or character before cursor
   # key_state > 0 matches both press (1) and repeat (2) for key-hold functionality
   def process_input(

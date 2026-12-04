@@ -89,6 +89,10 @@ defmodule ScenicWidgets.TextField.State do
     :ellipsis,
     # Take a press only where the hit test gives it to this field
     :hit_test_press,
+    # A single-line field sends `{:backspace_on_empty, id}` for a Backspace
+    # press while it holds no text (`backspace_on_empty:` option, Merlinex
+    # M-548): a tag field's host takes off the last tag chip
+    :backspace_on_empty,
     # Right-click menu anchored in the line-number gutter.
     :gutter_menu,
     :gutter_menu_theme,
@@ -333,6 +337,7 @@ defmodule ScenicWidgets.TextField.State do
       report_caret: Map.get(data, :report_caret, false),
       ellipsis: Map.get(data, :ellipsis, false),
       hit_test_press: Map.get(data, :hit_test_press, false),
+      backspace_on_empty: Map.get(data, :backspace_on_empty, false),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
       fold_level: Map.get(data, :fold_level, 1),

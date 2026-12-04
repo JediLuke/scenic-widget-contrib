@@ -149,6 +149,14 @@ defmodule ScenicWidgets.TextField do
   that draws a transparent input-carrying shape over its field would stop
   every press reaching it.
 
+  ## Backspace in an empty field (`backspace_on_empty: true`)
+
+  A single-line field with `backspace_on_empty: true` in its data sends
+  `{:backspace_on_empty, id}` for a plain Backspace press while it holds no
+  text (a tag field's host takes off the last tag). A key repeat doesn't
+  send it, so holding Backspace to clear the text stops at empty. Off by
+  default: a host with no clause for the event would crash on it.
+
   ## Events (direct/store_backed modes only)
 
   - `{:text_changed, id, full_text}` - Text content changed
@@ -157,6 +165,8 @@ defmodule ScenicWidgets.TextField do
   - `{:enter_pressed, id, text}` - Enter pressed (single-line mode only)
   - `{:escape_pressed, id}` - Escape pressed
   - `{:save_requested, id, text}` - Ctrl+S pressed
+  - `{:backspace_on_empty, id}` - Backspace in an empty single-line field
+    (only with `backspace_on_empty: true`)
   """
 
   use Scenic.Component, has_children: false
