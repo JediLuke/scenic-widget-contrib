@@ -516,7 +516,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   defp cursor_guide_position(state, padding, line_height) do
-    {display_line, display_col} = source_to_display_cursor(state, state.cursor)
+    {display_line, display_col} = caret_display_cursor(state)
     display_text = Enum.at(wrap_lines(state), display_line - 1, "")
     before = String.slice(display_text, 0, max(0, display_col - 1))
 
@@ -943,7 +943,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp render_cursor(
          graph,
          %State{
-           cursor: {line, col},
+           cursor: _cursor,
            cursor_visible: visible,
            focused: focused,
            cursor_mode: cursor_mode,
@@ -956,7 +956,7 @@ defmodule ScenicWidgets.TextField.Renderer do
          _text_y_offset \\ 0
        ) do
     # Get cursor position in display line coordinates
-    {display_line, display_col} = source_to_display_cursor(state, {line, col})
+    {display_line, display_col} = caret_display_cursor(state)
 
     # Get the text before cursor to calculate accurate position
     display_lines = wrap_lines(state)
@@ -1751,7 +1751,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     frame_height = new_state.frame.size.height
 
     # Get cursor position in display line coordinates
-    {display_line, display_col} = source_to_display_cursor(new_state, new_cursor)
+    {display_line, display_col} = caret_display_cursor(new_state)
 
     display_lines = wrap_lines(new_state)
     current_line = Enum.at(display_lines, display_line - 1, "")
@@ -2069,6 +2069,25 @@ defmodule ScenicWidgets.TextField.Renderer do
         source_text = Enum.at(state.lines, source_line - 1, "")
         {offset, display_col} = find_cursor_in_wrapped_lines(segments, source_col, source_text)
         {first_row + offset - 1, display_col}
+    end
+  end
+
+  @doc """
+  Where the caret is DRAWN: `source_to_display_cursor/2` of the cursor,
+  except at a break with no space (a word wrapped by character), where one
+  source position is both the end of a row and the start of the next and
+  the mapping picks the earlier row. Home, Up and Down remember the row they
+  landed on with the cursor (`goal_display_col`); when that is the next row,
+  the caret is drawn at its start, where the next character goes (Merlinex
+  M-604, F-500). Anything else that moves the cursor leaves the remembered
+  cursor behind, and the mapping's answer stands.
+  """
+  def caret_display_cursor(%State{cursor: cursor} = state) do
+    {row, _col} = mapped = source_to_display_cursor(state, cursor)
+
+    case state.goal_display_col do
+      {^cursor, {remembered_row, _goal}} when remembered_row == row + 1 -> {remembered_row, 1}
+      _ -> mapped
     end
   end
 

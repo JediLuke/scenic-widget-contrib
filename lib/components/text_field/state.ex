@@ -1002,7 +1002,7 @@ defmodule ScenicWidgets.TextField.State do
   wrap and the field's own scroll, so a host can scroll its own view to keep the caret in sight.
   """
   def caret_row(%__MODULE__{} = state) do
-    {display_line, _col} = ScenicWidgets.TextField.Renderer.source_to_display_cursor(state, state.cursor)
+    {display_line, _col} = ScenicWidgets.TextField.Renderer.caret_display_cursor(state)
     height = line_height(state)
     rows = ScenicWidgets.TextField.Renderer.display_row_count(state)
 
