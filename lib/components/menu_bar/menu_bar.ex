@@ -334,6 +334,11 @@ defmodule ScenicWidgets.MenuBar do
     {:noreply, scene}
   end
 
+  def handle_put(_value, scene) do
+    # Ignore unknown values
+    {:noreply, scene}
+  end
+
   # A menu the host opened (Merlinex's F10) takes the presses and the keys as
   # one opened by a press on its header does, so a press outside it closes it
   # and does nothing else, and a letter typed reaches no field under it
@@ -347,11 +352,6 @@ defmodule ScenicWidgets.MenuBar do
     do: :ok = release_input(scene)
 
   defp put_capture_transition(_old, _new, _scene), do: :ok
-
-  def handle_put(_value, scene) do
-    # Ignore unknown values
-    {:noreply, scene}
-  end
 
   def handle_input({:cursor_pos, coords}, _context, scene) do
     state = scene.assigns.state
