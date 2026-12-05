@@ -489,7 +489,7 @@ defmodule ScenicWidgets.TextField.State do
 
       _wrap ->
         # Wrapped: need to count display lines for all source lines before target
-        max_width = content_frame.size.width - 40
+        max_width = wrap_width(content_frame.size.width)
 
         # Sum up display lines for lines 1 to (target_line - 1)
         display_lines_before =
@@ -517,7 +517,7 @@ defmodule ScenicWidgets.TextField.State do
         _wrap ->
           # Word/char wrapping: each source line may wrap into multiple display lines
           # Account for padding and scrollbar in available width
-          max_width = frame.size.width - 40
+          max_width = wrap_width(frame.size.width)
 
           lines
           |> Enum.map(fn line -> count_wrapped_lines_init(line, font, max_width, wrap_mode) end)
@@ -1060,6 +1060,24 @@ defmodule ScenicWidgets.TextField.State do
     }
   end
 
+  @doc """
+  The gap between a multi-line field's left edge (after any line-number
+  gutter) and its text: where row 1's first character is drawn and where a
+  click is read from. A host that draws the same text read-only beside the
+  field (Merlinex's card in view mode) starts its rows here too.
+  """
+  def text_padding, do: 10
+
+  @doc """
+  The width a wrapping field breaks its rows at, for a text area
+  `content_width` wide (the frame less any line-number gutter): the text
+  padding on both sides (20), the scrollbar (12) and a buffer (8). The
+  renderer, `new/1`'s row count and the caret's row use this one rule, so
+  a host that wraps the same text at `wrap_width/1` with the field's font
+  breaks its rows at the same characters.
+  """
+  def wrap_width(content_width), do: content_width - 40
+
   # The `:line_height` option (pixels between baselines) when the host gave
   # one; otherwise the font size, as before the option existed. `new/1` only
   # ever stores a positive integer; a state built by hand (`%State{}`) has no
@@ -1150,8 +1168,7 @@ defmodule ScenicWidgets.TextField.State do
   # or `{:past_end, cursor}` below the last one.
   defp click_point(%__MODULE__{scroll: scroll} = state, {click_x, click_y}) do
     line_height = line_height(state)
-    # Same as in renderer
-    text_padding = 10
+    text_padding = text_padding()
     gutter_width = if state.show_line_numbers, do: state.line_number_width, else: 0
 
     # Convert click to content coordinates (accounting for scroll and gutter).

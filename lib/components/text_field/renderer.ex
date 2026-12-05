@@ -439,7 +439,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     frame_height = state.frame.size.height
     scroll = state.scroll
     line_height = State.line_height(state)
-    text_padding = 10
+    text_padding = State.text_padding()
 
     # Calculate wrapped display lines
     display_lines = wrap_lines(state)
@@ -1999,7 +1999,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   # Subtract 40 for: text padding (20) + scrollbar (12) + buffer (8)
   # This must match the calculation in State.new and Reducer for consistent wrapping
   defp content_area_width(%State{scroll: scroll}) do
-    scroll.viewport_width - 40
+    State.wrap_width(scroll.viewport_width)
   end
 
   defp build_display_projection(%State{} = state) do
