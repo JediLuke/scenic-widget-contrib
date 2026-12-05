@@ -88,6 +88,15 @@ defmodule ScenicWidgets.TextField.CaretRowTest do
     refute State.report_rows?(focused, narrower)
   end
 
+  test "a reporting field reports its rows once as it mounts, focused or not" do
+    text = String.duplicate("word ", 60)
+    blurred = State.new(%{field_data(1, text: text, wrap_mode: :word, focused: false, report_caret: true) | frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, 1000}})})
+
+    assert State.report_rows_on_mount?(blurred)
+    assert State.report_rows_on_mount?(field(1, text: text, wrap_mode: :word, report_caret: true))
+    refute State.report_rows_on_mount?(field(1, text: text, wrap_mode: :word))
+  end
+
   test "taking focus, a caret move or new text reports" do
     state = field(3, report_caret: true)
 

@@ -295,6 +295,13 @@ defmodule ScenicWidgets.TextField do
     # naturally restores the previous field.
     if state.focused and state.editable, do: capture_input(scene, :codepoint)
 
+    # A host that sizes the field to its rows hears them once now, as drawn
+    # (`State.report_rows_on_mount?/1`, Merlinex M-639).
+    if State.report_rows_on_mount?(state) do
+      %{content_height: content_height} = State.caret_row(state)
+      send_parent_event(scene, {:rows_measured, state.id, %{content_height: content_height}})
+    end
+
     # Note: We don't use capture_input here because it steals input globally,
     # preventing shortcuts like space+k from reaching RootScene.
     # request_input (called above) is sufficient for normal TextField operation.

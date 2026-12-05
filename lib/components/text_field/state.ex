@@ -1028,6 +1028,16 @@ defmodule ScenicWidgets.TextField.State do
   def report_rows?(%__MODULE__{}, %__MODULE__{}), do: false
 
   @doc """
+  Whether a field that reports its caret (`report_caret: true`) tells its
+  host how tall its rows are as it mounts, focused or not: a host that sizes
+  the field to its rows then lays it out by the field's own wrap and line
+  pitch from the start, not by its own guess until the first key (Merlinex
+  M-639, F-533: a card's wrapped body came up from E half a row short). It is
+  a rows report, not a caret report: the host does not scroll to it.
+  """
+  def report_rows_on_mount?(%__MODULE__{report_caret: report_caret}), do: report_caret
+
+  @doc """
   Where the caret's row is drawn, from the top of the field's frame:
   `%{y: top, height: line_height, content_height: all_rows}`. Follows word
   wrap and the field's own scroll, so a host can scroll its own view to keep the caret in sight.
