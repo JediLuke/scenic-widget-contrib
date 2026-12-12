@@ -58,7 +58,8 @@ defmodule ScenicWidgets.ListSelectorDialog do
   - `:item_key` - Key to use for item display name (default: `:name`)
   - `:item_description_key` - Key for item description (default: `:description`)
   - `:confirm_label` - Confirm button label (default: "OK")
-  - `:cancel_label` - Cancel button label (default: "Cancel")
+  - `:cancel_label` - Cancel button label (default: "Cancel"); `false` draws
+    no Cancel button (Escape and a press outside still cancel)
   - `:theme` - Map of theme color overrides
   - `:dimensions` - Map of dimension overrides
   - `:double_click_ms` - Double-click threshold in ms (default: 400)
@@ -221,7 +222,7 @@ defmodule ScenicWidgets.ListSelectorDialog do
 
     cond do
       # Cancel button
-      State.in_rect?(local_x, local_y, cancel_x, cancel_y, btn_w, btn_h) ->
+      State.cancel_button?(state) and State.in_rect?(local_x, local_y, cancel_x, cancel_y, btn_w, btn_h) ->
         emit_cancel(scene)
         {:noreply, scene}
 

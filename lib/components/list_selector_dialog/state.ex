@@ -93,7 +93,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
   - `:item_key` - Key to use for item display name (default: `:name`)
   - `:item_description_key` - Key for item description (default: `:description`)
   - `:confirm_label` - Confirm button label (default: "OK")
-  - `:cancel_label` - Cancel button label (default: "Cancel")
+  - `:cancel_label` - Cancel button label (default: "Cancel"); `false` draws
+    no Cancel button (Escape and a press outside still cancel)
   - `:theme` - Map of theme colors (merged with defaults)
   - `:dimensions` - Map of dimension overrides (merged with defaults)
   - `:double_click_ms` - Double-click detection threshold in ms (default: 400)
@@ -135,7 +136,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       item_key: opts[:item_key] || :name,
       item_description_key: opts[:item_description_key] || :description,
       confirm_label: opts[:confirm_label] || "OK",
-      cancel_label: opts[:cancel_label] || "Cancel",
+      # `false`: no Cancel button, for a dialog whose changes apply at once
+      # and so has nothing to cancel (Merlinex M-653)
+      cancel_label: if(is_nil(opts[:cancel_label]), do: "Cancel", else: opts[:cancel_label]),
       theme: theme,
       dimensions: dimensions,
       dialog_x: dialog_x,
@@ -593,6 +596,11 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     {dims.dialog_width - 90, dims.dialog_height - 50,
      dims.button_width, dims.button_height}
   end
+
+  @doc """
+  Whether the dialog draws a Cancel button (`cancel_label: false` draws none).
+  """
+  def cancel_button?(%__MODULE__{cancel_label: label}), do: label != false
 
   @doc """
   Gets the cancel button bounds (in dialog-local coordinates).

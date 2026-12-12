@@ -201,20 +201,27 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
     {confirm_x, confirm_y, _, _} = State.confirm_button_bounds(state)
 
     graph
-    # Cancel button
-    |> rrect({btn_w, btn_h, 4},
-        fill: theme.button_cancel,
-        translate: {cancel_x, cancel_y})
-    |> text(state.cancel_label,
-        translate: {cancel_x + 15, cancel_y + 22},
-        fill: theme.button_text,
-        font_size: 14)
+    |> render_cancel_button(state, {cancel_x, cancel_y, btn_w, btn_h})
     # Confirm button
     |> rrect({btn_w, btn_h, 4},
         fill: confirm_color,
         translate: {confirm_x, confirm_y})
     |> text(state.confirm_label,
         translate: {confirm_x + 20, confirm_y + 22},
+        fill: theme.button_text,
+        font_size: 14)
+  end
+
+  # `cancel_label: false`: no Cancel button (Merlinex M-653)
+  defp render_cancel_button(graph, %State{cancel_label: false}, _bounds), do: graph
+
+  defp render_cancel_button(graph, %State{theme: theme} = state, {cancel_x, cancel_y, btn_w, btn_h}) do
+    graph
+    |> rrect({btn_w, btn_h, 4},
+        fill: theme.button_cancel,
+        translate: {cancel_x, cancel_y})
+    |> text(state.cancel_label,
+        translate: {cancel_x + 15, cancel_y + 22},
         fill: theme.button_text,
         font_size: 14)
   end
