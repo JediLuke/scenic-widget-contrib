@@ -233,6 +233,11 @@ defmodule ScenicWidgets.SideNav do
       |> assign(state: new_state, graph: graph)
       |> push_graph(graph)
 
+    # A fold moves every row below it, so the semantic map of rows moves
+    # too, as a click's fold already does: otherwise tooling clicks the
+    # rows below where they were before the fold (Merlinex M-115).
+    register_semantic_elements(scene, new_state)
+
     {:noreply, scene}
   end
 
