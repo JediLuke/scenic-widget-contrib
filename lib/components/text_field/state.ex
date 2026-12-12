@@ -743,18 +743,24 @@ defmodule ScenicWidgets.TextField.State do
         focused: focused,
         focus_time: if(old.focused and focused, do: old.focus_time, else: fresh.focus_time)
     }
-    |> caret_into_view_on_host_text(keep_text?)
   end
 
-  # A one-line field given new text by its host shows the caret the host
-  # put in it (Merlinex M-702, F-583.1): a search box set to a long
-  # `tag:…` with the caret at its end kept the old scroll and showed the
-  # query's start, cut, never the end the caret is at. A kept text keeps its
-  # scroll, and a multi-line field (a card's body) keeps its own.
-  defp caret_into_view_on_host_text(%__MODULE__{mode: :single_line} = state, false),
-    do: ensure_cursor_visible(state)
+  @doc """
+  A one-line field whose host gave it a new text shows the caret the host
+  put in it (Merlinex M-702, F-583.1): a search box set to a long `tag:…`
+  with the caret at its end kept the old scroll and showed the query's
+  start, cut, never the end where the caret is. Called on the update's
+  state after its relayout (`old` is the state before the update): the
+  relayout clamps the scroll to the old text's width. A text the field kept
+  (a draft, or the same text) keeps its scroll, and a multi-line field (a
+  card's body) keeps its own.
+  """
+  def caret_into_view_on_host_text(%__MODULE__{lines: lines}, %__MODULE__{lines: lines} = new), do: new
 
-  defp caret_into_view_on_host_text(state, _kept_text?), do: state
+  def caret_into_view_on_host_text(%__MODULE__{}, %__MODULE__{mode: :single_line} = new),
+    do: ensure_cursor_visible(new)
+
+  def caret_into_view_on_host_text(%__MODULE__{}, new), do: new
 
   @doc """
   This field now owns the keyboard.

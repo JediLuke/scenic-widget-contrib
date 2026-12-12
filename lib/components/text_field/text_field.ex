@@ -1460,6 +1460,7 @@ defmodule ScenicWidgets.TextField do
 
     if old_state.input_mode == :direct and fresh.input_mode == :direct do
       new_state = old_state |> State.take_update(fresh) |> relayout()
+      new_state = State.caret_into_view_on_host_text(old_state, new_state)
       new_state = %{new_state | cursor_timer: blink_timer(old_state.cursor_timer, new_state)}
 
       if new_state.editable != old_state.editable do

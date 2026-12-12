@@ -69,7 +69,14 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     field = field("", editable: true, focused: false)
     assert field.scroll.offset_x == 0
 
-    updated = State.take_update(field, field(long, editable: true, focused: false))
+    # As handle_update/3 does: take the props, lay out again (which clamps
+    # the old scroll to the old, empty text), then follow the caret.
+    updated =
+      field
+      |> State.take_update(field(long, editable: true, focused: false))
+      |> State.recalculate_scroll_viewport()
+      |> Reducer.update_scroll_content_size()
+      |> then(&State.caret_into_view_on_host_text(field, &1))
 
     assert updated.lines == [long]
     assert updated.cursor == {1, String.length(long) + 1}
@@ -77,8 +84,10 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     assert updated.scroll.offset_x > 0
     assert caret_x - updated.scroll.offset_x <= 300, "the caret at #{caret_x} px is past the 300 px frame scrolled #{updated.scroll.offset_x}"
 
-    # The same text again keeps the scroll it has.
-    assert State.take_update(updated, field(long, editable: true, focused: false)).scroll == updated.scroll
+    # The same text again keeps the scroll it has, and so does a body.
+    assert State.caret_into_view_on_host_text(updated, updated) == updated
+    body = %{updated | mode: :multi_line, scroll: field.scroll}
+    assert State.caret_into_view_on_host_text(field, body) == body
   end
 
   test "an unchanged text keeps the caret where the user left it" do
