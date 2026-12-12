@@ -22,6 +22,33 @@ defmodule ScenicWidgets.TextField.MatchingBraceTest do
     assert MatchingBrace.find(["plain"], {1, 3}) == nil
   end
 
+  test "matches backwards across lines and skips other kinds of brace" do
+    lines = ["defp x do", "  [a, (b", "  , c)]"]
+    assert MatchingBrace.find(lines, {3, 8}) == {{3, 7}, {2, 3}}
+    assert MatchingBrace.find(lines, {3, 6}) == {{3, 6}, {2, 7}}
+  end
+
+  test "a cursor at the start of a line or past the text finds nothing" do
+    assert MatchingBrace.find([")("], {1, 1}) == nil
+    assert MatchingBrace.find(["a"], {5, 1}) == nil
+  end
+
+  # Merlinex M-692: find/2 runs on every key in a focused field. It used to
+  # split the whole text into graphemes each time, so typing in a 40 KB body
+  # fell seconds behind. With no brace beside the cursor it reads one line.
+  test "a long text with no brace beside the cursor costs one line, not the text" do
+    line = String.duplicate("abcdefghij", 10) <> "(xyz)"
+    lines = List.duplicate(line, 4_000)
+
+    {micros, result} = :timer.tc(fn -> MatchingBrace.find(lines, {2_000, 50}) end)
+    assert result == nil
+    assert micros < 20_000
+
+    {micros, result} = :timer.tc(fn -> MatchingBrace.find(lines, {2_000, 102}) end)
+    assert result == {{2_000, 101}, {2_000, 105}}
+    assert micros < 20_000
+  end
+
   test "renderer keeps stable brace outlines and hides them when disabled" do
     state =
       State.new(%{
