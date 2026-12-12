@@ -846,6 +846,42 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  # Text typed before the field took the keys, put where that typing began
+  # (Merlinex M-720): a host that kept letters for a field still starting
+  # sends them once the field is up, and the field may already hold letters
+  # typed after them. `{:insert_at, pos, text}` puts `text` at `pos`, ahead
+  # of those, in one step: a selection that still starts at `pos` (nothing
+  # typed over it yet) is replaced, as typing there would; otherwise the
+  # caret and selection after `pos` on its line move right with the text.
+  # One line of text only.
+  def process_action(%State{selection: {pos, _}} = state, {:insert_at, pos, text}),
+    do: process_action(state, {:insert_text, text})
+
+  def process_action(%State{cursor: cursor, selection: selection} = state, {:insert_at, {line, col} = pos, text}) do
+    case text_for_mode(state.mode, text) do
+      "" ->
+        {:noop, state}
+
+      insert ->
+        false = String.contains?(insert, "\n")
+        width = String.length(insert)
+
+        shift = fn
+          {^line, c} when c >= col -> {line, c + width}
+          other -> other
+        end
+
+        new_state =
+          %{State.push_undo(state) | cursor: pos, selection: nil}
+          |> insert_text_at_cursor(insert)
+          |> Map.put(:cursor, shift.(cursor))
+          |> Map.put(:selection, selection && {shift.(elem(selection, 0)), shift.(elem(selection, 1))})
+          |> update_scroll_content_size()
+
+        {:event, {:text_changed, state.id, State.get_text(new_state)}, new_state}
+    end
+  end
+
   # Undo action (from menu)
   def process_action(state, :undo) do
     case State.undo(state) do
