@@ -283,6 +283,20 @@ defmodule ScenicWidgets.TextField do
     # Retained values arrive on subscribe like any other source.
     if state.highlight_source, do: Scenic.PubSub.subscribe(state.highlight_source)
 
+    # Printable text is a separate Scenic input class from :key. Capturing
+    # only :codepoint lets global shortcuts continue to reach RootScene while
+    # guaranteeing that exactly the most recently focused TextField receives
+    # typed characters. Scenic keeps captures as a stack, so releasing on blur
+    # naturally restores the previous field.
+    #
+    # A field that starts focused captures *before* it requests (Merlinex
+    # M-720): each is its own cast to the viewport, and a letter the viewport
+    # handles between a request and a later capture goes to every scene that
+    # requested :codepoint, the host and this field alike, so it was typed
+    # twice. Captured first, a letter goes to the host until the capture
+    # lands and only to this field after it, never to both.
+    if state.focused and state.editable, do: capture_input(scene, :codepoint)
+
     # Request input for direct mode or store_backed mode
     # Only request keyboard input if editable - otherwise just register for mouse/scroll
     # This prevents read-only TextFields from stealing keyboard input
@@ -300,13 +314,6 @@ defmodule ScenicWidgets.TextField do
       scene
       |> assign(state: state, graph: graph)
       |> push_graph(graph)
-
-    # Printable text is a separate Scenic input class from :key. Capturing
-    # only :codepoint lets global shortcuts continue to reach RootScene while
-    # guaranteeing that exactly the most recently focused TextField receives
-    # typed characters. Scenic keeps captures as a stack, so releasing on blur
-    # naturally restores the previous field.
-    if state.focused and state.editable, do: capture_input(scene, :codepoint)
 
     # A host that sizes the field to its rows hears them once now, as drawn
     # (`State.report_rows_on_mount?/1`, Merlinex M-639).
