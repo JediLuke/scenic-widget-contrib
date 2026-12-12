@@ -122,6 +122,20 @@ defmodule ScenicWidgets.SideNav.Api do
     |> scroll_row_into_view(item_id)
   end
 
+  @doc """
+  Scroll the row the focus ring is on (the keyboard's row, else the current
+  one) into view, vertically only, and change nothing else: no row is made
+  current or selected. A host that hands the SideNav the keyboard by a key
+  (`:focus_and_reveal`; Merlinex M-716, Ctrl+B) shows the user where the
+  keys went, as the first arrow press would.
+  """
+  def reveal_focus(%State{} = state) do
+    case state.focused_id || state.active_id do
+      nil -> state
+      item_id -> scroll_row_into_view(state, item_id)
+    end
+  end
+
   # A row the host names before its refreshed tree holds it (a List created
   # a moment ago) has no bounds yet, as in `set_active/2`: it is made current
   # and its row shows lit when the tree arrives, unscrolled.

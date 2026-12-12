@@ -310,6 +310,37 @@ defmodule ScenicWidgets.SideNav.StateTest do
     assert kept.selected_ids == MapSet.new(["file-2", "file-3"])
   end
 
+  test "revealing the focus scrolls the ring's row into view and makes nothing current (Merlinex M-716)" do
+    rows = for n <- 1..30, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
+    tree = [%Item{id: "dir", title: "dir", type: :group, children: rows}]
+    state = State.new(%{frame: Frame.new(pin: {0, 0}, size: {120, 200}), tree: tree, active_id: "dir"})
+    state = State.toggle_expanded(state, "dir")
+    %{y: y, height: height} = state.item_bounds["file-28"]
+
+    # The current row out of view below, no keyboard row: the current row shows.
+    current = Api.set_active(state, "file-28")
+    assert current.scroll.offset_y == 0
+    shown = Api.reveal_focus(current)
+    assert shown.scroll.offset_y >= y + height - 200
+    assert shown.scroll.offset_y <= y
+    assert shown.scroll.offset_x == 0
+    assert shown.active_id == "file-28"
+    assert shown.selected_ids == current.selected_ids
+
+    # The keyboard's row wins over the current one, and stays the keyboard's.
+    keyed = State.set_focused(shown, "file-1")
+    back = Api.reveal_focus(keyed)
+    assert back.scroll.offset_y <= state.item_bounds["file-1"].y
+    assert back.focused_id == "file-1"
+    assert back.active_id == "file-28"
+
+    # A row already in view scrolls nothing.
+    assert Api.reveal_focus(back).scroll == back.scroll
+
+    # Nothing to show: nothing moves.
+    assert Api.reveal_focus(%{state | active_id: nil}).scroll == state.scroll
+  end
+
   test "a host revealing a row out of view makes it current and scrolls it into view (Merlinex M-463)" do
     rows = for n <- 1..30, do: %Item{id: "file-#{n}", title: "file-#{n}", type: :page}
     tree = [%Item{id: "dir", title: "dir", type: :group, children: rows}]

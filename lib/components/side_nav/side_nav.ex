@@ -316,6 +316,16 @@ defmodule ScenicWidgets.SideNav do
   # one redraws.
   def handle_put(:focus, scene), do: {:noreply, put_focused(scene, true)}
 
+  # Focus, and scroll the row the ring lands on into view (Merlinex M-716):
+  # for a host that gives the keys by a key press, where the user's eyes may
+  # be on a part of the list scrolled away from that row.
+  def handle_put(:focus_and_reveal, scene) do
+    state = scene.assigns.state
+    new_state = Api.reveal_focus(%{state | focused: true})
+    graph = Renderizer.update_render(scene.assigns.graph, state, new_state)
+    {:noreply, scene |> assign(state: new_state, graph: graph) |> push_graph(graph)}
+  end
+
   def handle_put(:blur, scene), do: {:noreply, put_focused(scene, false)}
 
   def handle_put(:clear_hover, scene) do
