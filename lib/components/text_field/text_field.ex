@@ -313,7 +313,10 @@ defmodule ScenicWidgets.TextField do
     # field nobody touches afterwards runs no more reductions, so nothing
     # collects it: 50 fields a host opened at once held ~730 MB (Merlinex
     # M-685). Once it has settled the field hibernates once, which collects
-    # its heap; the next message wakes it as before.
+    # its heap; the next message wakes it as before. It also hibernates on
+    # the first message after init, which collects the start's own garbage
+    # at once (~2.6 MB a field in Merlinex) instead of three seconds later.
+    send(self(), :settle_heap)
     Process.send_after(self(), :settle_heap, @settle_heap_ms)
 
     {:ok, scene}
