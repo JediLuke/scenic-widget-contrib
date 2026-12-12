@@ -202,6 +202,9 @@ defmodule ScenicWidgets.TextField do
   @doc """
   Initialize the TextField component.
   """
+  # How long after its start a field hibernates once (Merlinex M-685).
+  @settle_heap_ms 3_000
+
   def init(scene, data, _opts) do
     # Every field hears every pointer move and wheel turn (request_input),
     # and the short-lived garbage each one leaves is promoted to the old heap,
@@ -305,6 +308,13 @@ defmodule ScenicWidgets.TextField do
     # Note: We don't use capture_input here because it steals input globally,
     # preventing shortcuts like space+k from reaching RootScene.
     # request_input (called above) is sufficient for normal TextField operation.
+
+    # A field's start (its first render) leaves garbage on its heap, and a
+    # field nobody touches afterwards runs no more reductions, so nothing
+    # collects it: 50 fields a host opened at once held ~730 MB (Merlinex
+    # M-685). Once it has settled the field hibernates once, which collects
+    # its heap; the next message wakes it as before.
+    Process.send_after(self(), :settle_heap, @settle_heap_ms)
 
     {:ok, scene}
   end
@@ -1083,6 +1093,9 @@ defmodule ScenicWidgets.TextField do
     |> State.advance_render_window()
     |> Renderer.prepare_display_cache()
   end
+
+  # See `@settle_heap_ms`: the one hibernation after a field's start.
+  def handle_info(:settle_heap, scene), do: {:noreply, scene, :hibernate}
 
   # ===== CURSOR BLINK TIMER =====
 
