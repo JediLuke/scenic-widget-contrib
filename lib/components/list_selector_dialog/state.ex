@@ -67,6 +67,8 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     # Key naming an item for good (e.g. `:uuid`): `put_items/2` keeps the
     # highlight on that item, wherever the new list puts it
     :item_id_key,
+    # Where a row's name too wide for its row is cut: `:end` or `:middle`
+    :cut,
     :opened_at,
     # Outside presses are ignored for `ignore_outside_press_ms` from here: the
     # opening, then each press ignored as a tail (a run of presses is one gesture)
@@ -111,6 +113,9 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
     outside press cancels). A host that opens the dialog on a button press
     sets it so the second press of a double-click on that button, which
     lands on the backdrop, does not close what the first opened.
+  - `:cut` - Where a row's name too wide for its row is cut: `:end` (the
+    default) or `:middle`, which keeps both ends so names that start alike
+    stay apart (Merlinex M-702 item 4). A description is always cut at its end.
   - `:read_only` - A table to read, not a picker (default: false): no row is
     chosen or lit, the keys scroll the list, and the confirm button works
     from the start (Merlinex M-477).
@@ -152,12 +157,16 @@ defmodule ScenicWidgets.ListSelectorDialog.State do
       checkable: opts[:checkable] == true,
       checked_key: opts[:checked_key] || :checked,
       item_id_key: opts[:item_id_key],
+      cut: cut_option(opts[:cut]),
       opened_at: opened_at,
       outside_press_from: opened_at,
       ignore_outside_press_ms: opts[:ignore_outside_press_ms] || 0,
       read_only: opts[:read_only] == true
     }
   end
+
+  defp cut_option(nil), do: :end
+  defp cut_option(cut) when cut in [:end, :middle], do: cut
 
   @doc """
   Whether a checkable item is ticked.

@@ -59,6 +59,40 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
   end
 
   @doc """
+  Like `truncate_text/3`, but the letters go from the middle of `text`, so
+  both its start and its end stay readable: two names that start alike
+  (`garden-shed-…-part-1`, `…-part-2`) are told apart by how they end
+  (Merlinex M-702 item 4, F-608). Two fifths of the letters kept are from the
+  start, three fifths from the end, as Merlinex's own middle cut. Whitespace
+  beside the ellipsis is trimmed. Takes the same options.
+
+      iex> truncate_middle("Short", 100)
+      {:ok, "Short"}
+  """
+  def truncate_middle(text, max_width, opts \\ []) do
+    font = Keyword.get(opts, :font, @default_font)
+    font_size = Keyword.get(opts, :font_size, @default_font_size)
+    ellipsis = Keyword.get(opts, :ellipsis, @ellipsis)
+    {:ok, {Static.Font, fm}} = Static.meta(font)
+
+    if FontMetrics.width(text, font_size, fm) <= max_width do
+      {:ok, text}
+    else
+      letters = String.graphemes(text)
+
+      clipped = fn kept ->
+        head = div(kept * 2, 5)
+        start = letters |> Enum.take(head) |> Enum.join() |> String.trim_trailing()
+        ending = letters |> Enum.take(head - kept) |> Enum.join() |> String.trim_leading()
+        start <> ellipsis <> ending
+      end
+
+      fits? = &(FontMetrics.width(clipped.(&1), font_size, fm) <= max_width)
+      {:truncated, clipped.(most_letters_that_fit(fits?, 0, length(letters) - 1))}
+    end
+  end
+
+  @doc """
   Measure the width of text in pixels.
 
   ## Parameters
@@ -119,5 +153,17 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
       # Exceeds width, return what we had before
       acc |> Enum.reverse() |> Enum.join()
     end
+  end
+
+  # The largest count in `fits..unknown` whose clipped text fits: every count
+  # up to `fits` is taken to fit, every count above `unknown` does not
+  defp most_letters_that_fit(_fits?, fits, fits), do: fits
+
+  defp most_letters_that_fit(fits?, fits, unknown) do
+    mid = div(fits + unknown + 1, 2)
+
+    if fits?.(mid),
+      do: most_letters_that_fit(fits?, mid, unknown),
+      else: most_letters_that_fit(fits?, fits, mid - 1)
   end
 end

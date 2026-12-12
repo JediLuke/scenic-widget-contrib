@@ -99,12 +99,12 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
             fill: bg_color,
             translate: {dims.list_padding, item_y})
         |> render_tick_box(state, item, item_y)
-        |> text(cut_to(name, room, 14),
+        |> text(cut_to(name, room, 14, state.cut),
             id: {:list_selector_item_name, idx},
             translate: {text_x, item_y + 22},
             fill: theme.item_text,
             font_size: 14)
-        |> text(cut_to(description, room, 11),
+        |> text(cut_to(description, room, 11, :end),
             id: {:list_selector_item_description, idx},
             translate: {text_x, item_y + 40},
             fill: description_fill(theme, idx == state.selected_index),
@@ -118,8 +118,16 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
   # A name or description wider than its row is cut with the menu bar's
   # ellipsis and measure, as SideNav cuts its rows, so it neither runs past the
   # row's fill nor over the scrollbar (Merlinex M-237)
-  defp cut_to(text, width, font_size) do
+  # A host's `cut: :middle` keeps both ends of a name (Merlinex M-702 item 4)
+  defp cut_to(text, width, font_size, :end) do
     case TextHelper.truncate_text(text, width, font: :roboto, font_size: font_size) do
+      {:ok, text} -> text
+      {:truncated, text} -> text
+    end
+  end
+
+  defp cut_to(text, width, font_size, :middle) do
+    case TextHelper.truncate_middle(text, width, font: :roboto, font_size: font_size) do
       {:ok, text} -> text
       {:truncated, text} -> text
     end
