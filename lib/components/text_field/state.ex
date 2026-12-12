@@ -444,7 +444,16 @@ defmodule ScenicWidgets.TextField.State do
     }
     # If first_visible_line is provided, adjust scroll to show that line at the top
     |> maybe_restore_scroll_position(data, content_frame)
+    |> caret_into_view_at_start()
   end
+
+  # A one-line field made with a text wider than itself and its caret at the
+  # end (`initial_cursor`) opens scrolled to that caret, as a host's put
+  # does (`caret_into_view_on_host_text/2`): it opened on the text's start,
+  # with no caret drawn, and the first key jumped the view to the end
+  # (Merlinex M-702 item 5, F-613). A multi-line field opens at its top.
+  defp caret_into_view_at_start(%__MODULE__{mode: :single_line} = state), do: ensure_cursor_visible(state)
+  defp caret_into_view_at_start(state), do: state
 
   # The scroll's viewport is at least 1 x 1, as `recalculate_scroll_viewport/1`
   # keeps it on a resize: a field made with no room (a host's 0-wide frame,

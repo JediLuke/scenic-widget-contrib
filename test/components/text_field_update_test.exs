@@ -90,6 +90,21 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     assert State.caret_into_view_on_host_text(field, body) == body
   end
 
+  test "a one-line field made with a long text and its caret at the end opens showing the caret (Merlinex M-702 item 5, F-613)" do
+    long = "a-very-long-tag-name-for-the-caret-route-check-on-and-on-END"
+    made = field(long, editable: true, focused: false)
+
+    caret_x = State.string_width(made, long)
+    assert caret_x > 300
+    assert made.scroll.offset_x > 0, "the field opened on the text's start, the caret at #{caret_x} px out of view"
+    assert caret_x - made.scroll.offset_x <= 300
+
+    # Its caret at the start, or a text that fits: the field opens unscrolled.
+    at_start = %{made | cursor: {1, 1}, scroll: %{made.scroll | offset_x: 0}}
+    assert State.ensure_cursor_visible(at_start).scroll.offset_x == 0
+    assert field("short", editable: true, focused: false).scroll.offset_x == 0
+  end
+
   test "an unchanged text keeps the caret where the user left it" do
     field = %{field("same text", editable: true, focused: true) | cursor: {1, 3}}
 
