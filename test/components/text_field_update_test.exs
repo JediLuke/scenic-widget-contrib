@@ -64,6 +64,23 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     assert updated.seeded_lines == ["new"]
   end
 
+  test "a one-line field given a long text shows the caret at its end, not the old scroll (Merlinex M-702)" do
+    long = "tag:a-very-long-tag-name-that-goes-on-and-on-110-xxxxxxxxxxxxxxx"
+    field = field("", editable: true, focused: false)
+    assert field.scroll.offset_x == 0
+
+    updated = State.take_update(field, field(long, editable: true, focused: false))
+
+    assert updated.lines == [long]
+    assert updated.cursor == {1, String.length(long) + 1}
+    caret_x = State.string_width(updated, long)
+    assert updated.scroll.offset_x > 0
+    assert caret_x - updated.scroll.offset_x <= 300, "the caret at #{caret_x} px is past the 300 px frame scrolled #{updated.scroll.offset_x}"
+
+    # The same text again keeps the scroll it has.
+    assert State.take_update(updated, field(long, editable: true, focused: false)).scroll == updated.scroll
+  end
+
   test "an unchanged text keeps the caret where the user left it" do
     field = %{field("same text", editable: true, focused: true) | cursor: {1, 3}}
 
