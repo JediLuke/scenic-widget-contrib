@@ -33,6 +33,8 @@ defmodule ScenicWidgets.TextField.State do
     :focused,
     # System.monotonic_time when focus was gained (for debouncing)
     :focus_time,
+    # Codepoints arriving this many ms after focus_time are dropped (0: none)
+    :focus_debounce_ms,
     # Boolean, for blink animation
     :cursor_visible,
     # Erlang timer reference
@@ -332,6 +334,8 @@ defmodule ScenicWidgets.TextField.State do
       focused: Map.get(data, :focused, false),
       focus_time:
         if(Map.get(data, :focused, false), do: System.monotonic_time(:millisecond), else: nil),
+      # See "Keys right after focus" in TextField's moduledoc.
+      focus_debounce_ms: Map.get(data, :focus_debounce_ms, 50),
       cursor_visible: true,
       cursor_timer: nil,
       cursor_mode: Map.get(data, :cursor_mode, :cursor),

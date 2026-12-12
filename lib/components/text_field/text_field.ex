@@ -157,6 +157,16 @@ defmodule ScenicWidgets.TextField do
   send it, so holding Backspace to clear the text stops at empty. Off by
   default: a host with no clause for the event would crash on it.
 
+  ## Keys right after focus (`focus_debounce_ms:`)
+
+  A field drops every codepoint that arrives within `focus_debounce_ms`
+  (default 50) of gaining focus by a click or by a `focused: true` in its
+  data, so the character of a shortcut that opened it (the "k" of space+k)
+  is not typed into it. A host whose focus gestures carry no character
+  (Tab, a Ctrl chord, a click) passes `focus_debounce_ms: 0`: then a key
+  pressed straight after the gesture lands, as a fast typist expects.
+  Command chords (Ctrl, Meta, Super) never type their letter either way.
+
   ## Events (direct/store_backed modes only)
 
   - `{:text_changed, id, full_text}` - Text content changed

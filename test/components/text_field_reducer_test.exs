@@ -143,6 +143,61 @@ defmodule ScenicWidgets.TextField.ReducerTest do
              Reducer.process_input(state, {:key, {:key_v, 1, [:ctrl]}})
   end
 
+  # Merlinex F-596: a key typed within 50 ms of a field taking focus was
+  # dropped, so a body typed straight after Tab started "ody". The debounce
+  # stays the default (it eats the "k" of a space+k shortcut); a host whose
+  # focus gestures type nothing turns it off.
+  describe "codepoints right after focus" do
+    test "are dropped by default, for 50 ms" do
+      state = State.new(focus_data(%{}))
+      assert state.focus_debounce_ms == 50
+      assert is_integer(state.focus_time)
+      assert {:noop, _} = Reducer.process_input(state, {:codepoint, {"B", [:shift]}})
+    end
+
+    test "land at once with focus_debounce_ms: 0" do
+      state = State.new(focus_data(%{focus_debounce_ms: 0}))
+
+      assert {:event, {:text_changed, :query, "B"}, state} =
+               Reducer.process_input(state, {:codepoint, {"B", [:shift]}})
+
+      assert {:event, {:text_changed, :query, "Bo"}, _} =
+               Reducer.process_input(state, {:codepoint, {"o", []}})
+    end
+
+    test "a command chord's letter is still not typed with focus_debounce_ms: 0" do
+      state = State.new(focus_data(%{focus_debounce_ms: 0}))
+      assert {:noop, _} = Reducer.process_input(state, {:codepoint, {"n", [:ctrl]}})
+    end
+
+    test "land once the window has passed" do
+      state = State.new(focus_data(%{}))
+      state = %{state | focus_time: state.focus_time - 51}
+
+      assert {:event, {:text_changed, :query, "B"}, _} =
+               Reducer.process_input(state, {:codepoint, {"B", [:shift]}})
+    end
+  end
+
+  defp focus_data(extra) do
+    Map.merge(
+      %{
+        id: :query,
+        frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, 30}}),
+        initial_text: "",
+        mode: :single_line,
+        input_mode: :direct,
+        focused: true,
+        font: %{
+          name: :ibm_plex_mono,
+          size: 16,
+          path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+        }
+      },
+      extra
+    )
+  end
+
   # A focused single-line field with the cursor at the end of `text`, as the
   # search pane builds its query field.
   defp direct_field(text) do

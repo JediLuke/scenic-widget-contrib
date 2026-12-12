@@ -26,10 +26,6 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   defp command_modified?(mods), do: Enum.any?(mods, &(&1 in @command_mods))
 
-  # Debounce period (ms) to ignore keypresses right after gaining focus.
-  # This prevents the key that triggered focus (e.g., "k" from space+k) from being inserted.
-  @focus_debounce_ms 50
-
   # Double-click threshold in milliseconds
   @double_click_ms 400
 
@@ -48,15 +44,18 @@ defmodule ScenicWidgets.TextField.Reducer do
   # When a user presses a letter key, Scenic sends BOTH :codepoint and :key events.
   # We use :codepoint for text input and :key only for non-character keys (arrows, backspace, etc.)
 
-  # Debounce: Ignore codepoints that arrive immediately after focus (e.g., "k" from space+k shortcut)
+  # Debounce: ignore codepoints that arrive within `focus_debounce_ms` of
+  # focus (default 50), so the key that triggered focus (e.g. "k" from a
+  # space+k shortcut) is not inserted. A host whose focus gestures type no
+  # character passes `focus_debounce_ms: 0` (TextField moduledoc).
   def process_input(
-        %State{focused: true, focus_time: focus_time} = state,
+        %State{focused: true, focus_time: focus_time, focus_debounce_ms: debounce_ms} = state,
         {:codepoint, _} = _input
       )
-      when is_integer(focus_time) do
+      when is_integer(focus_time) and is_integer(debounce_ms) and debounce_ms > 0 do
     now = System.monotonic_time(:millisecond)
 
-    if now - focus_time < @focus_debounce_ms do
+    if now - focus_time < debounce_ms do
       # Input arrived too soon after focus - ignore it (likely the focus-triggering key)
       {:noop, state}
     else
