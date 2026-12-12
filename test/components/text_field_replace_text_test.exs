@@ -115,6 +115,27 @@ defmodule ScenicWidgets.TextField.ReplaceTextTest do
     end)
   end
 
+  test "a one-line field put a long text shows the caret at its end (Merlinex M-702)" do
+    long = "tag:a-very-long-tag-name-that-goes-on-and-on-110-xxxxxxxxxxxxxxx"
+    field = %{built_with("") | mode: :single_line, wrap_mode: :none}
+
+    state = Reducer.replace_text(field, long)
+    caret_x = State.string_width(state, long)
+
+    assert state.scroll.offset_x > 0
+    assert caret_x - state.scroll.offset_x <= 420
+
+    # Through the action a host sends (Merlinex's search box), too.
+    {:event, _, acted} = Reducer.process_action(field, {:replace_text, long})
+    assert acted.scroll.offset_x == state.scroll.offset_x
+  end
+
+  test "a multi-line field put a text keeps its scroll" do
+    state = Reducer.replace_text(%{built_with("") | wrap_mode: :none}, String.duplicate("wide ", 200))
+
+    assert state.scroll.offset_x == 0
+  end
+
   defp built_with(text) do
     State.new(%{
       id: :description,

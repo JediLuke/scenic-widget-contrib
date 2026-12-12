@@ -2389,7 +2389,16 @@ defmodule ScenicWidgets.TextField.Reducer do
         folds: reconcile_folds(state, lines)
     }
     |> update_scroll_content_size()
+    |> caret_into_view_on_put()
   end
+
+  # A one-line field shows the caret a put leaves after its last character
+  # (Merlinex M-702, F-583.1): Merlinex's search box, given a long `tag:…`
+  # by a tag click, kept its old scroll and showed the query's start, cut,
+  # never the end where the caret is. A multi-line field (a body put back by
+  # its host) keeps its scroll, as before.
+  defp caret_into_view_on_put(%State{mode: :single_line} = state), do: State.ensure_cursor_visible(state)
+  defp caret_into_view_on_put(state), do: state
 
   @doc """
   Update scroll content size based on current wrapped line count and max line width.
