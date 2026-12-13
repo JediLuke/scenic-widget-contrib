@@ -73,6 +73,25 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
       {:ok, "Short"}
   """
   def truncate_middle(text, max_width, opts \\ []) do
+    ellipsis = Keyword.get(opts, :ellipsis, @ellipsis)
+
+    case middle_ends(text, max_width, opts) do
+      {:ok, text} -> {:ok, text}
+      {:truncated, {start, ending}} -> {:truncated, start <> ellipsis <> ending}
+    end
+  end
+
+  @doc """
+  The two ends `truncate_middle/3` keeps of a `text` too wide for
+  `max_width`: `{:truncated, {start, ending}}`, which it joins with the
+  ellipsis, or `{:ok, text}` when it fits. For a caller that compares the
+  ends with other names: splitting the cut text at its ellipsis would split at
+  an ellipsis the name already held (Merlinex M-740). Takes the same options.
+
+      iex> middle_ends("Short", 100)
+      {:ok, "Short"}
+  """
+  def middle_ends(text, max_width, opts \\ []) do
     font = Keyword.get(opts, :font, @default_font)
     font_size = Keyword.get(opts, :font_size, @default_font_size)
     ellipsis = Keyword.get(opts, :ellipsis, @ellipsis)
@@ -83,15 +102,19 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
     else
       letters = String.graphemes(text)
 
-      clipped = fn kept ->
+      ends = fn kept ->
         head = div(kept * 2, 5)
         start = letters |> Enum.take(head) |> Enum.join() |> String.trim_trailing()
         ending = letters |> Enum.take(head - kept) |> Enum.join() |> String.trim_leading()
-        start <> ellipsis <> ending
+        {start, ending}
       end
 
-      fits? = &(FontMetrics.width(clipped.(&1), font_size, fm) <= max_width)
-      {:truncated, clipped.(most_letters_that_fit(fits?, 0, length(letters) - 1))}
+      fits? = fn kept ->
+        {start, ending} = ends.(kept)
+        FontMetrics.width(start <> ellipsis <> ending, font_size, fm) <= max_width
+      end
+
+      {:truncated, ends.(most_letters_that_fit(fits?, 0, length(letters) - 1))}
     end
   end
 

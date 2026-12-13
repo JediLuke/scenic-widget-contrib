@@ -658,16 +658,16 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   # numbered notes) is cut around the first letter where it parts from the
   # nearest look-alike, as ListSelectorDialog cuts its rows, so each row says
   # which one it is (Merlinex M-740, F-642). A sibling is a look-alike when it
-  # starts with the cut's start and ends with its end. Every sibling counts,
-  # drawn or not, so a row reads the same however far the list is scrolled.
+  # starts with the start the cut keeps and ends with the end it keeps (taken
+  # from the cut itself, not split out of the drawn text, which may hold an
+  # ellipsis of the name's own). Every sibling counts, drawn or not, so a row
+  # reads the same however far the list is scrolled.
   defp cut_name(name, width, theme, :middle, siblings) do
-    case TextHelper.truncate_middle(name, width, font: theme.font, font_size: theme.font_size) do
+    case TextHelper.middle_ends(name, width, font: theme.font, font_size: theme.font_size) do
       {:ok, name} ->
         name
 
-      {:truncated, cut} ->
-        [start, ending] = String.split(cut, TextHelper.ellipsis(), parts: 2)
-
+      {:truncated, {start, ending}} ->
         twins =
           Enum.filter(siblings, fn other ->
             other != name and String.starts_with?(other, start) and String.ends_with?(other, ending)
@@ -675,7 +675,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
 
         case twins do
           [] ->
-            cut
+            start <> TextHelper.ellipsis() <> ending
 
           twins ->
             at = twins |> Enum.map(&shared_start(name, &1)) |> Enum.max()

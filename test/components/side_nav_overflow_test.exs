@@ -153,6 +153,20 @@ defmodule ScenicWidgets.SideNav.OverflowTest do
     assert drawn_title(state, "lone") =~ ~r/^A lone.*\.\.\..*sidebar$/
   end
 
+  test "cut: :middle tells look-alikes apart when a name holds an ellipsis of its own in the start it keeps (Merlinex M-740)" do
+    dots = fn n -> "Wait... a long title with dots early on, entry #{n} of the long series here" end
+    rows = for n <- ~w(a b), do: %Item{id: "d#{n}", title: dots.(n), type: :page}
+    tree = [%Item{id: "all", title: "All", type: :folder, children: rows}]
+
+    data = %{frame: Frame.new(pin: {0, 0}, size: {220, 600}), tree: tree, expanded: MapSet.new(["all"]),
+             overflow_x: :truncate, cut: :middle}
+
+    state = State.new(data)
+    drawn = for n <- ~w(a b), do: drawn_title(state, "d#{n}")
+    assert length(Enum.uniq(drawn)) == 2, "look-alikes with a \"...\" of their own read the same: #{inspect(drawn)}"
+    for {row, n} <- Enum.zip(drawn, ~w(a b)), do: assert(row =~ "entry #{n}")
+  end
+
   test "overflow_x survives an expand that re-measures the content" do
     tree = [%Item{id: "all", title: "All", type: :folder, children: [%Item{id: "x", title: @long, type: :page}]}]
 
