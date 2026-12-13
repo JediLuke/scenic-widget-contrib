@@ -93,6 +93,45 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
   end
 
   @doc """
+  Like `truncate_middle/3`, but keeps the letters around grapheme `at` (two
+  fifths of them before it, three fifths from it on), with an ellipsis at each
+  end that was cut: two names alike at both ends that part in the middle
+  (`…-phase-ONE-of-…`, `…-phase-TWO-of-…`) show where they part (Merlinex
+  M-702 item 6, F-619). Whitespace beside an ellipsis is trimmed. Takes the
+  same options.
+
+      iex> truncate_around("Short", 100, 2)
+      {:ok, "Short"}
+  """
+  def truncate_around(text, max_width, at, opts \\ []) do
+    font = Keyword.get(opts, :font, @default_font)
+    font_size = Keyword.get(opts, :font_size, @default_font_size)
+    ellipsis = Keyword.get(opts, :ellipsis, @ellipsis)
+    {:ok, {Static.Font, fm}} = Static.meta(font)
+
+    if FontMetrics.width(text, font_size, fm) <= max_width do
+      {:ok, text}
+    else
+      letters = String.graphemes(text)
+      count = length(letters)
+
+      clipped = fn kept ->
+        first = (at - div(kept * 2, 5)) |> min(count - kept) |> max(0)
+        window = letters |> Enum.slice(first, kept) |> Enum.join()
+        {lead, window} = if first > 0, do: {ellipsis, String.trim_leading(window)}, else: {"", window}
+
+        {window, trail} =
+          if first + kept < count, do: {String.trim_trailing(window), ellipsis}, else: {window, ""}
+
+        lead <> window <> trail
+      end
+
+      fits? = &(FontMetrics.width(clipped.(&1), font_size, fm) <= max_width)
+      {:truncated, clipped.(most_letters_that_fit(fits?, 0, count - 1))}
+    end
+  end
+
+  @doc """
   Measure the width of text in pixels.
 
   ## Parameters

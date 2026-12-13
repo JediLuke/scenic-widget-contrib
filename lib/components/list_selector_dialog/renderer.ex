@@ -75,6 +75,8 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
     %{items: items, dimensions: dims, theme: theme, scroll_offset: scroll_offset} = state
     item_w = State.item_width(dims)
 
+    names = row_names(state, dims.list_padding + item_w - 10 - name_x(state, dims))
+
     items
     |> Enum.with_index()
     |> Enum.reduce(graph, fn {item, idx}, g ->
@@ -88,10 +90,9 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
           true -> theme.item_bg
         end
 
-        name = State.item_name(state, item)
         description = State.item_description(state, item)
 
-        text_x = if state.checkable, do: dims.list_padding + 10 + @tick_box_width, else: dims.list_padding + 10
+        text_x = name_x(state, dims)
         room = dims.list_padding + item_w - 10 - text_x
 
         g
@@ -99,7 +100,7 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
             fill: bg_color,
             translate: {dims.list_padding, item_y})
         |> render_tick_box(state, item, item_y)
-        |> text(cut_to(name, room, 14, state.cut),
+        |> text(Enum.at(names, idx),
             id: {:list_selector_item_name, idx},
             translate: {text_x, item_y + 22},
             fill: theme.item_text,
@@ -113,6 +114,50 @@ defmodule ScenicWidgets.ListSelectorDialog.Renderer do
         g
       end
     end)
+  end
+
+  defp name_x(%State{checkable: true}, dims), do: dims.list_padding + 10 + @tick_box_width
+  defp name_x(%State{checkable: false}, dims), do: dims.list_padding + 10
+
+  # Every row's name as drawn. Under `cut: :middle`, rows whose middle cuts
+  # come out alike though their names differ (alike at both ends, parting in
+  # the middle) are each cut around the first letter where it parts from the
+  # nearest look-alike, so the user can tell them apart (Merlinex M-702 item
+  # 6, F-619). Each name is measured once, whether drawn or not, so a row
+  # reads the same however far the list is scrolled.
+  defp row_names(%State{items: items} = state, room) do
+    names = Enum.map(items, &State.item_name(state, &1))
+    cuts = Enum.map(names, &cut_to(&1, room, 14, state.cut))
+
+    case state.cut do
+      :end -> cuts
+      :middle -> keep_differences(names, cuts, room)
+    end
+  end
+
+  defp keep_differences(names, cuts, room) do
+    alike =
+      Enum.zip(names, cuts)
+      |> Enum.group_by(fn {_name, cut} -> cut end, fn {name, _cut} -> name end)
+
+    Enum.zip_with(names, cuts, fn name, cut ->
+      case Enum.uniq(alike[cut]) -- [name] do
+        [] ->
+          cut
+
+        twins ->
+          at = twins |> Enum.map(&shared_start(name, &1)) |> Enum.max()
+          {_, around} = TextHelper.truncate_around(name, room, at, font: :roboto, font_size: 14)
+          around
+      end
+    end)
+  end
+
+  # How many graphemes two names share from their start
+  defp shared_start(a, b) do
+    Enum.zip(String.graphemes(a), String.graphemes(b))
+    |> Enum.take_while(fn {x, y} -> x == y end)
+    |> length()
   end
 
   # A name or description wider than its row is cut with the menu bar's
