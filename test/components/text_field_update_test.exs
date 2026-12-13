@@ -105,6 +105,25 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     assert field("short", editable: true, focused: false).scroll.offset_x == 0
   end
 
+  test "a focused multi-line field made with a text taller than itself and its caret at the end opens showing the caret (Merlinex M-702 item 8, F-621)" do
+    long = Enum.map_join(1..40, "\n", &"line #{&1}") <> "\nREAL END"
+    made = note(long, focused: true)
+
+    line_h = State.line_height(made)
+    caret_bottom = 41 * line_h
+    assert caret_bottom > 120
+    assert made.scroll.offset_y > 0, "the note opened at its top, the caret's row at #{caret_bottom} px out of view"
+    assert caret_bottom - made.scroll.offset_y <= 120
+    assert made.vertical_scroll_offset == -made.scroll.offset_y
+
+    # Not focused (a card body beside a focused title), or the host asks for a
+    # first visible line: the field opens where it did.
+    assert note(long, focused: false).scroll.offset_y == 0
+    assert note(long, focused: true, first_visible_line: 1).scroll.offset_y == 0
+    # A text that fits opens unscrolled.
+    assert note("one\ntwo", focused: true).scroll.offset_y == 0
+  end
+
   test "an unchanged text keeps the caret where the user left it" do
     field = %{field("same text", editable: true, focused: true) | cursor: {1, 3}}
 
@@ -126,6 +145,27 @@ defmodule ScenicWidgets.TextField.UpdateTest do
 
   # Keys that arrive long after the focus (the reducer ignores a codepoint
   # in the first moments after focus).
+  defp note(text, opts) do
+    State.new(
+      %{
+        id: :note_field,
+        frame: Widgex.Frame.new(%{pin: {0, 0}, size: {300, 120}}),
+        initial_text: text,
+        initial_cursor: {length(String.split(text, "\n")), String.length(List.last(String.split(text, "\n"))) + 1},
+        mode: :multi_line,
+        input_mode: :direct,
+        editable: true,
+        focused: Keyword.fetch!(opts, :focused),
+        font: %{
+          name: :ibm_plex_mono,
+          size: 16,
+          path: Path.expand("../../assets/fonts/IBMPlexMono-Regular.ttf", __DIR__)
+        }
+      }
+      |> Map.merge(Map.new(Keyword.take(opts, [:first_visible_line])))
+    )
+  end
+
   defp type(state, text) do
     state = %{state | focus_time: nil}
 

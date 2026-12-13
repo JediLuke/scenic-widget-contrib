@@ -444,16 +444,29 @@ defmodule ScenicWidgets.TextField.State do
     }
     # If first_visible_line is provided, adjust scroll to show that line at the top
     |> maybe_restore_scroll_position(data, content_frame)
-    |> caret_into_view_at_start()
+    |> caret_into_view_at_start(data)
   end
 
   # A one-line field made with a text wider than itself and its caret at the
   # end (`initial_cursor`) opens scrolled to that caret, as a host's put
   # does (`caret_into_view_on_host_text/2`): it opened on the text's start,
   # with no caret drawn, and the first key jumped the view to the end
-  # (Merlinex M-702 item 5, F-613). A multi-line field opens at its top.
-  defp caret_into_view_at_start(%__MODULE__{mode: :single_line} = state), do: ensure_cursor_visible(state)
-  defp caret_into_view_at_start(state), do: state
+  # (Merlinex M-702 item 5, F-613).
+  #
+  # A multi-line field made focused does the same, so a long note opened for
+  # typing shows its caret (Merlinex M-702 item 8, F-621: the first key
+  # jumped the view down to it). Unfocused, or given a `first_visible_line`,
+  # it opens where it did: at its top, or on that line.
+  defp caret_into_view_at_start(%__MODULE__{mode: :single_line} = state, _data), do: ensure_cursor_visible(state)
+
+  defp caret_into_view_at_start(%__MODULE__{mode: :multi_line, focused: true} = state, data) do
+    case Map.get(data, :first_visible_line) do
+      nil -> ensure_cursor_visible(state)
+      _line -> state
+    end
+  end
+
+  defp caret_into_view_at_start(state, _data), do: state
 
   # The scroll's viewport is at least 1 x 1, as `recalculate_scroll_viewport/1`
   # keeps it on a resize: a field made with no room (a host's 0-wide frame,
