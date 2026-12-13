@@ -66,6 +66,11 @@ defmodule ScenicWidgets.SideNav.State do
     # keeps the content at the frame's width and cuts the title with "…", so
     # there is no horizontal range for a wheel or a Down to move into.
     :overflow_x,
+    # Where `overflow_x: :truncate` cuts a title too wide for its row: `:end`
+    # (the default) keeps its start; `:middle` keeps its start and its end, so
+    # two titles that start alike (`project-garden-shed-…-part-1`, `…-part-2`)
+    # still read differently (Merlinex M-702 item 7).
+    :cut,
     # What Escape does once no row is focused. `false` (the default, Quillex's
     # file tree, whose root tracks the keyboard owner itself): nothing more.
     # `true`: the nav lets go of the keys (`focused: false`), as a host's
@@ -198,6 +203,7 @@ defmodule ScenicWidgets.SideNav.State do
       rename_caret: 0,
       focused_id: Map.get(data, :focused_id),
       overflow_x: overflow_x,
+      cut: Map.get(data, :cut, :end),
       escape_releases_keys: Map.get(data, :escape_releases_keys, false),
       expanded: initial_expanded,
       scroll:

@@ -85,6 +85,31 @@ defmodule ScenicWidgets.SideNav.OverflowTest do
     refute String.ends_with?(drawn_title(state, "plain"), "(1)")
   end
 
+  test "cut: :middle keeps both ends of a cut title, so two titles that start alike read differently (Merlinex M-702 item 7)" do
+    one = "project-garden-shed-2026-phase-of-the-foundation-and-footings-part-ONE"
+    two = "project-garden-shed-2026-phase-of-the-foundation-and-footings-part-TWO"
+
+    tree = [
+      %Item{id: "all", title: "All", type: :folder, children: [
+        %Item{id: "one", title: one <> " (3)", type: :page, suffix: " (3)"},
+        %Item{id: "two", title: two, type: :page},
+        %Item{id: "short", title: "Bake (0)", type: :page, suffix: " (0)"}
+      ]}
+    ]
+
+    data = %{frame: Frame.new(pin: {0, 0}, size: {220, 600}), tree: tree, expanded: MapSet.new(["all"]), overflow_x: :truncate}
+
+    middle = State.new(Map.put(data, :cut, :middle))
+    assert drawn_title(middle, "one") =~ ~r/^project.*\.\.\..*part-ONE \(3\)$/
+    assert drawn_title(middle, "two") =~ ~r/^project.*\.\.\..*part-TWO$/
+    assert drawn_title(middle, "short") == "Bake (0)"
+
+    # The default still cuts at the end: both rows read alike.
+    plain = State.new(data)
+    assert String.ends_with?(drawn_title(plain, "one"), "... (3)")
+    assert String.ends_with?(drawn_title(plain, "two"), "...")
+  end
+
   test "overflow_x survives an expand that re-measures the content" do
     tree = [%Item{id: "all", title: "All", type: :folder, children: [%Item{id: "x", title: @long, type: :page}]}]
 

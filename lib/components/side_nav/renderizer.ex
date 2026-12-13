@@ -612,6 +612,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   # room right of the chevron is cut with the menu bar's ellipsis and measure, since
   # the list has no sideways range to show the rest in. An item's `suffix`
   # (a count) stays whole: only the part of the title before it is cut.
+  # The cut takes letters from the end, or from the middle with `cut: :middle`.
   #
   # The driver draws text codepoint by codepoint, without shaping: a combining
   # mark in a decomposed title ("e" + U+0301) would be drawn as a cell of its
@@ -621,11 +622,11 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   defp row_title(state, %Item{title: title} = item, room),
     do: cut_title(state, %{item | title: String.normalize(title, :nfc)}, room)
 
-  defp cut_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: nil} = item, room) do
-    cut_to(Item.get_title(item), room - theme.padding_right, theme)
+  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: nil} = item, room) do
+    cut_to(Item.get_title(item), room - theme.padding_right, theme, cut)
   end
 
-  defp cut_title(%{overflow_x: :truncate, theme: theme}, %Item{suffix: suffix} = item, room) do
+  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: suffix} = item, room) do
     title = Item.get_title(item)
     true = String.ends_with?(title, suffix)
     name = String.replace_suffix(title, suffix, "")
@@ -633,14 +634,21 @@ defmodule ScenicWidgets.SideNav.Renderizer do
 
     case TextHelper.truncate_text(title, room - theme.padding_right, font: theme.font, font_size: theme.font_size) do
       {:ok, title} -> title
-      {:truncated, _} -> cut_to(name, room - theme.padding_right - suffix_width, theme) <> suffix
+      {:truncated, _} -> cut_to(name, room - theme.padding_right - suffix_width, theme, cut) <> suffix
     end
   end
 
   defp cut_title(_state, item, _room), do: Item.get_title(item)
 
-  defp cut_to(text, width, theme) do
+  defp cut_to(text, width, theme, :end) do
     case TextHelper.truncate_text(text, width, font: theme.font, font_size: theme.font_size) do
+      {:ok, text} -> text
+      {:truncated, text} -> text
+    end
+  end
+
+  defp cut_to(text, width, theme, :middle) do
+    case TextHelper.truncate_middle(text, width, font: theme.font, font_size: theme.font_size) do
       {:ok, text} -> text
       {:truncated, text} -> text
     end
