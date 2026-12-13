@@ -307,12 +307,14 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   end
 
   defp render_tree(graph, items, state, depth, window) do
+    siblings = sibling_names(state, items)
+
     Enum.reduce(items, graph, fn item, acc_graph ->
       item_id = Item.get_id(item)
       is_expanded = MapSet.member?(state.expanded, item_id)
 
       # Render this item
-      new_graph = render_item(acc_graph, item, state, depth, is_expanded, window)
+      new_graph = render_item(acc_graph, item, state, depth, is_expanded, window, siblings)
 
       # If expanded and has children, render children
       if is_expanded && Item.has_children?(item) do
@@ -335,7 +337,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   #
   # Scenic hit-testing: later primitives are "on top" and catch clicks first
   # So chevron rect is rendered AFTER row rect to intercept clicks in that area
-  defp render_item(graph, item, state, depth, is_expanded, window) do
+  defp render_item(graph, item, state, depth, is_expanded, window, siblings) do
     item_id = Item.get_id(item)
     bounds = Map.get(state.item_bounds, item_id)
 
@@ -457,7 +459,7 @@ defmodule ScenicWidgets.SideNav.Renderizer do
                   {text_x + 5 + caret_offset(state, theme), v_center - theme.font_size / 2}
               )
             else
-              Primitives.text(g2, row_title(state, item, row_width - text_x),
+              Primitives.text(g2, row_title(state, item, row_width - text_x, siblings),
                 id: String.to_atom("item_text_#{item_id}"),
                 fill: text_fill,
                 font: theme.font,
@@ -619,14 +621,14 @@ defmodule ScenicWidgets.SideNav.Renderizer do
   # own. The title is drawn composed (NFC), as the TextField draws its lines,
   # and composed before it is cut, so the measure counts the cells drawn and
   # a cut never leaves a lone mark. The item's title stays as given.
-  defp row_title(state, %Item{title: title} = item, room),
-    do: cut_title(state, %{item | title: String.normalize(title, :nfc)}, room)
+  defp row_title(state, %Item{title: title} = item, room, siblings),
+    do: cut_title(state, %{item | title: String.normalize(title, :nfc)}, room, siblings)
 
-  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: nil} = item, room) do
-    cut_to(Item.get_title(item), room - theme.padding_right, theme, cut)
+  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: nil} = item, room, siblings) do
+    cut_name(Item.get_title(item), room - theme.padding_right, theme, cut, siblings)
   end
 
-  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: suffix} = item, room) do
+  defp cut_title(%{overflow_x: :truncate, theme: theme, cut: cut}, %Item{suffix: suffix} = item, room, siblings) do
     title = Item.get_title(item)
     true = String.ends_with?(title, suffix)
     name = String.replace_suffix(title, suffix, "")
@@ -634,21 +636,66 @@ defmodule ScenicWidgets.SideNav.Renderizer do
 
     case TextHelper.truncate_text(title, room - theme.padding_right, font: theme.font, font_size: theme.font_size) do
       {:ok, title} -> title
-      {:truncated, _} -> cut_to(name, room - theme.padding_right - suffix_width, theme, cut) <> suffix
+      {:truncated, _} -> cut_name(name, room - theme.padding_right - suffix_width, theme, cut, siblings) <> suffix
     end
   end
 
-  defp cut_title(_state, item, _room), do: Item.get_title(item)
+  defp cut_title(_state, item, _room, _siblings), do: Item.get_title(item)
+
+  # The names (titles without their suffix, composed) of the rows drawn
+  # together at one level, for `cut: :middle` to tell look-alikes apart
+  defp sibling_names(%{overflow_x: :truncate, cut: :middle}, items) do
+    Enum.map(items, fn %Item{title: title, suffix: suffix} ->
+      title = String.normalize(title, :nfc)
+      if suffix, do: String.replace_suffix(title, suffix, ""), else: title
+    end)
+  end
+
+  defp sibling_names(_state, _items), do: []
+
+  # Under `cut: :middle`, a name whose middle cut would read the same as a
+  # sibling's (alike at both ends, parting in the middle: a series of dated or
+  # numbered notes) is cut around the first letter where it parts from the
+  # nearest look-alike, as ListSelectorDialog cuts its rows, so each row says
+  # which one it is (Merlinex M-740, F-642). A sibling is a look-alike when it
+  # starts with the cut's start and ends with its end. Every sibling counts,
+  # drawn or not, so a row reads the same however far the list is scrolled.
+  defp cut_name(name, width, theme, :middle, siblings) do
+    case TextHelper.truncate_middle(name, width, font: theme.font, font_size: theme.font_size) do
+      {:ok, name} ->
+        name
+
+      {:truncated, cut} ->
+        [start, ending] = String.split(cut, TextHelper.ellipsis(), parts: 2)
+
+        twins =
+          Enum.filter(siblings, fn other ->
+            other != name and String.starts_with?(other, start) and String.ends_with?(other, ending)
+          end)
+
+        case twins do
+          [] ->
+            cut
+
+          twins ->
+            at = twins |> Enum.map(&shared_start(name, &1)) |> Enum.max()
+            {_, around} = TextHelper.truncate_around(name, width, at, font: theme.font, font_size: theme.font_size)
+            around
+        end
+    end
+  end
+
+  defp cut_name(name, width, theme, :end, _siblings), do: cut_to(name, width, theme, :end)
+
+  # How many graphemes two names share from their start
+  defp shared_start(a, b) do
+    Enum.zip(String.graphemes(a), String.graphemes(b))
+    |> Enum.take_while(fn {x, y} -> x == y end)
+    |> length()
+  end
 
   defp cut_to(text, width, theme, :end) do
     case TextHelper.truncate_text(text, width, font: theme.font, font_size: theme.font_size) do
-      {:ok, text} -> text
-      {:truncated, text} -> text
-    end
-  end
-
-  defp cut_to(text, width, theme, :middle) do
-    case TextHelper.truncate_middle(text, width, font: theme.font, font_size: theme.font_size) do
       {:ok, text} -> text
       {:truncated, text} -> text
     end

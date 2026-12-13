@@ -12,6 +12,9 @@ defmodule ScenicWidgets.MenuBar.TextHelper do
   @default_font_size 16
   @ellipsis "..."
 
+  @doc "The ellipsis the cuts put where letters were taken out."
+  def ellipsis, do: @ellipsis
+
   @doc """
   Truncate text to fit within a maximum width, adding ellipsis if needed.
 

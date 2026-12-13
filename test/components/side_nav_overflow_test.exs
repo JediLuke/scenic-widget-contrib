@@ -110,6 +110,49 @@ defmodule ScenicWidgets.SideNav.OverflowTest do
     assert String.ends_with?(drawn_title(plain, "two"), "...")
   end
 
+  test "cut: :middle cuts look-alike rows (alike at both ends, parting in the middle) around where they part, so each row says which one it is (Merlinex M-740, F-642)" do
+    entry = fn n -> "Garden shed rebuild notes for spring twenty twenty seven, entry #{n} of the long series" end
+    tag = fn n -> "project-garden-shed-2026-phase-#{n}-of-the-foundation-and-footings-notes" end
+
+    entries =
+      for n <- ~w(00451 00452 00453) do
+        %Item{id: "e#{n}", title: entry.(n), type: :page}
+      end
+
+    tags =
+      for n <- 1..2 do
+        %Item{id: "tag#{n}", title: tag.(n) <> " (63)", type: :page, suffix: " (63)"}
+      end
+
+    lone = "A lone note whose long title runs well past the width of the sidebar"
+    # Far below the drawn window: still a look-alike of the drawn entries
+    filler = for i <- 1..60, do: %Item{id: "f#{i}", title: "tidbit #{i}", type: :page}
+    far = %Item{id: "far", title: entry.("00999"), type: :page}
+
+    tree = [
+      %Item{id: "tags", title: "Tags", type: :folder, children: tags},
+      %Item{id: "all", title: "All", type: :folder, children: entries ++ [%Item{id: "lone", title: lone, type: :page}] ++ filler ++ [far]}
+    ]
+
+    data = %{frame: Frame.new(pin: {0, 0}, size: {220, 600}), tree: tree, expanded: MapSet.new(["all", "tags"]),
+             overflow_x: :truncate, cut: :middle}
+
+    state = State.new(data)
+    rows = for n <- ~w(00451 00452 00453), do: drawn_title(state, "e#{n}")
+    assert length(Enum.uniq(rows)) == 3, "look-alike entries read the same: #{inspect(rows)}"
+    for {row, n} <- Enum.zip(rows, ~w(00451 00452 00453)), do: assert(row =~ n)
+
+    tag_rows = for n <- 1..2, do: drawn_title(state, "tag#{n}")
+    assert length(Enum.uniq(tag_rows)) == 2, "look-alike tags read the same: #{inspect(tag_rows)}"
+    for {row, n} <- Enum.zip(tag_rows, 1..2) do
+      assert row =~ "phase-#{n}"
+      assert String.ends_with?(row, " (63)")
+    end
+
+    # A row with no look-alike keeps both ends, as before
+    assert drawn_title(state, "lone") =~ ~r/^A lone.*\.\.\..*sidebar$/
+  end
+
   test "overflow_x survives an expand that re-measures the content" do
     tree = [%Item{id: "all", title: "All", type: :folder, children: [%Item{id: "x", title: @long, type: :page}]}]
 
