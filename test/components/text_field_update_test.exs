@@ -177,6 +177,45 @@ defmodule ScenicWidgets.TextField.UpdateTest do
     refute State.take_update(shielded, field("x", editable: true, focused: true)).key_shield
   end
 
+  # Merlinex M-665 item 27 (F-633): a card titled "New TidBit" asks for its
+  # title selected each time it enters editing, so the first key replaces the
+  # placeholder. The field runs on across a Discard (named), so the ask came
+  # only to a field already started and was lost: the caret sat after
+  # "New TidBit" and the typed title was added to it.
+  test "a field the host makes editable with initial_selection starts selected again" do
+    viewing = field("New TidBit", editable: false, focused: false)
+    assert viewing.selection == nil
+
+    editing =
+      State.take_update(
+        viewing,
+        field("New TidBit", editable: true, focused: true, initial_selection: :all)
+      )
+
+    assert editing.selection == {{1, 1}, {1, 11}}
+    assert editing.cursor == {1, 11}
+  end
+
+  test "a field already editable keeps its own selection when the host asks for one again" do
+    editing = field("New TidBit", editable: true, focused: true, initial_selection: :all)
+    moved = %{editing | selection: nil, cursor: {1, 4}}
+
+    again =
+      State.take_update(
+        moved,
+        field("New TidBit", editable: true, focused: true, initial_selection: :all)
+      )
+
+    assert again.selection == nil
+    assert again.cursor == {1, 4}
+  end
+
+  test "a field made editable without initial_selection keeps no selection" do
+    viewing = field("Title", editable: false, focused: false)
+    editing = State.take_update(viewing, field("Title", editable: true, focused: true))
+    assert editing.selection == nil
+  end
+
   defp field(text, opts) do
     State.new(%{
       id: :title_field,
@@ -187,6 +226,7 @@ defmodule ScenicWidgets.TextField.UpdateTest do
       input_mode: :direct,
       editable: Keyword.fetch!(opts, :editable),
       focused: Keyword.fetch!(opts, :focused),
+      initial_selection: Keyword.get(opts, :initial_selection),
       font: %{
         name: :ibm_plex_mono,
         size: 16,

@@ -742,6 +742,15 @@ defmodule ScenicWidgets.TextField.State do
         fresh
       end
 
+    # A field the host makes editable with an `initial_selection` starts that
+    # edit selected, as a field started editable does: a card whose
+    # placeholder title asks for it each time it enters editing (Merlinex
+    # M-665 item 27, F-633) otherwise kept the caret of the edit before.
+    state =
+      if not old.editable and fresh.editable and fresh.selection != nil,
+        do: %{state | cursor: fresh.cursor, selection: fresh.selection},
+        else: state
+
     focused = if fresh.focused == old.seeded_focused, do: old.focused, else: fresh.focused
 
     %{
