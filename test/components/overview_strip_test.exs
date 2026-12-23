@@ -128,14 +128,13 @@ defmodule ScenicWidgets.OverviewStripTest do
     defp assigns(strip), do: :sys.get_state(strip).assigns
 
     defp click(viewport, y, button \\ :btn_left) do
-      {x, top} = @pin
+      {left, top} = @pin
+      point = {left + 7, top + y}
 
       for action <- [1, 0],
           do:
-            Scenic.ViewPort.Input.send(
-              viewport,
-              {:cursor_button, {button, action, [], {x + 7, top + y}}}
-            )
+            :ok =
+              Scenic.ViewPort.Input.send(viewport, {:cursor_button, {button, action, [], point}})
     end
 
     defp fills(strip) do
@@ -151,6 +150,14 @@ defmodule ScenicWidgets.OverviewStripTest do
       assert_receive {:event, {:overview_clicked, :strip, 88}}, 1_000
       click(viewport, 199, :btn_right)
       refute_receive {:event, _}, 100
+    end
+
+    # Scenic tells whatever is under the pointer, wherever anything asks for it.
+    test "the pointer passing over is none of its business", %{strip: strip} do
+      over = {:cursor_pos, {7.0, 40.0}}
+      Process.monitor(strip)
+      send(strip, {:_input, over, over, :overview_strip})
+      refute_receive {:DOWN, _, :process, ^strip, _}, 200
     end
 
     test "it follows its source, and with nothing to show there is nothing to click", context do

@@ -99,8 +99,8 @@ defmodule ScenicWidgets.OverviewStrip do
     {:noreply, scene}
   end
 
-  def handle_input({:cursor_button, _other_button_or_release}, :overview_strip, scene),
-    do: {:noreply, scene}
+  # The other buttons, the release, and the pointer passing over.
+  def handle_input(_input, _context, scene), do: {:noreply, scene}
 
   @doc """
   Where the marks are drawn on a strip `height` pixels high: `top` and `bottom`,
