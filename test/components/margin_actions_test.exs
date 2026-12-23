@@ -94,6 +94,8 @@ defmodule ScenicWidgets.MarginActionsTest do
       %{
         frame: Frame.new(%{pin: @pin, size: {40, 200}}),
         row_height: 20,
+        top: 4,
+        font: :roboto,
         actions: actions,
         colors: %{
           background: {0, 0, 0},
@@ -141,6 +143,14 @@ defmodule ScenicWidgets.MarginActionsTest do
       click(viewport, 10, 70)
       click(viewport, 10, 130)
       refute_receive {:event, _}, 100
+    end
+
+    test "the space above the first row is not of any row", %{viewport: viewport} do
+      publish([mark(1, 1, :new, 1)])
+      click(viewport, 10, 2)
+      refute_receive {:event, _}, 100
+      click(viewport, 10, 22)
+      assert_receive {:event, {:margin_action, :margin, :stage, 1}}, 1_000
     end
 
     test "it goes where the document is scrolled to", %{host: host, viewport: viewport} do

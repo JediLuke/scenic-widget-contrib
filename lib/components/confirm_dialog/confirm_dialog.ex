@@ -324,13 +324,23 @@ defmodule ScenicWidgets.ConfirmDialog do
       )
       |> text(label,
         translate: {dlg_x + bx + bw / 2, dlg_y + by + bh - 8},
-        fill: Map.get(theme, :accent_text, :white),
+        fill: label_color(action, theme),
         font_size: 13,
         text_align: :center,
         id: :"#{btn_id}_lbl"
       )
     end)
   end
+
+  @doc """
+  The colour of a button's label: `accent_text` on the coloured ones, and on a
+  plain one `button_text`, if the theme tells them apart.
+  """
+  def label_color(action, theme) when action in [:save, :discard],
+    do: Map.get(theme, :accent_text, :white)
+
+  def label_color(_action, %{button_text: color}), do: color
+  def label_color(_action, theme), do: Map.get(theme, :accent_text, :white)
 
   defp themed_button_color(:save, theme), do: Map.get(theme, :success, button_color(:save))
   defp themed_button_color(:discard, theme), do: Map.get(theme, :danger, button_color(:discard))

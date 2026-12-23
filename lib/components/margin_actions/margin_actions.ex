@@ -17,6 +17,8 @@ defmodule ScenicWidgets.MarginActions do
       %{
         frame:  %Widgex.Frame{},
         row_height: pixels,
+        top: pixels,                            # above the first row
+        font: :ibm_plex_mono,                   # of the labels
         source: atom,
         actions: [%{id: :stage, label: "+"}],   # side by side, equally wide
         colors: %{background: _, border: _, button: _, hover: _, text: _,
@@ -37,7 +39,7 @@ defmodule ScenicWidgets.MarginActions do
   import Scenic.Primitives
 
   # What the host may change of a strip that is there.
-  @given [:frame, :row_height, :actions, :colors]
+  @given [:frame, :row_height, :top, :font, :actions, :colors]
   @gap 2
 
   @impl Scenic.Component
@@ -45,18 +47,21 @@ defmodule ScenicWidgets.MarginActions do
         %{
           frame: %Widgex.Frame{},
           row_height: height,
+          top: top,
+          font: font,
           source: source,
           actions: [_ | _],
           colors: %{marks: %{}}
         } = data
       )
-      when is_atom(source) and source != nil and is_number(height),
+      when is_atom(source) and source != nil and is_number(height) and is_number(top) and
+             is_atom(font),
       do: {:ok, data}
 
   def validate(data),
     do:
       {:error,
-       "MarginActions requires :frame, :row_height, :source, :actions and :colors, " <>
+       "MarginActions requires :frame, :row_height, :top, :font, :source, :actions and :colors, " <>
          "got: #{inspect(data)}"}
 
   @impl Scenic.Scene
@@ -88,8 +93,8 @@ defmodule ScenicWidgets.MarginActions do
   def handle_put({:scroll_to, %{offset_y: offset}}, scene),
     do: {:noreply, scene |> assign(offset: offset) |> redraw()}
 
-  def handle_put({:update, %{frame: _, row_height: _, actions: _, colors: _} = changes}, scene),
-    do: {:noreply, update(scene, changes)}
+  def handle_put({:update, changes}, scene) when is_map(changes),
+    do: {:noreply, update(scene, Map.take(changes, @given))}
 
   @impl GenServer
   def handle_info(
@@ -167,7 +172,13 @@ defmodule ScenicWidgets.MarginActions do
   end
 
   defp placed(assigns),
-    do: placed(assigns.marked, assigns.frame.size.height, assigns.row_height, assigns.offset)
+    do:
+      placed(
+        assigns.marked,
+        assigns.frame.size.height,
+        assigns.row_height,
+        assigns.offset - assigns.top
+      )
 
   defp draw(%{assigns: %{frame: %{size: size}, colors: colors} = assigns} = scene) do
     placed = placed(assigns)
@@ -215,6 +226,7 @@ defmodule ScenicWidgets.MarginActions do
       )
       |> text(action.label,
         fill: colors.text,
+        font: assigns.font,
         font_size: height * 0.8,
         text_align: :center,
         text_base: :middle,

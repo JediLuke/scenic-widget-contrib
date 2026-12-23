@@ -12,6 +12,18 @@ defmodule ScenicWidgets.ConfirmDialogTest do
     end
   end
 
+  describe "label_color/2" do
+    # Black on dark grey, in a theme whose accents are light.
+    test "a plain button's label is not that of a coloured one" do
+      theme = %{accent_text: :black, button_text: :white}
+      assert ConfirmDialog.label_color(:cancel, theme) == :white
+      assert ConfirmDialog.label_color(:save, theme) == :black
+      assert ConfirmDialog.label_color(:discard, theme) == :black
+      assert ConfirmDialog.label_color(:cancel, %{accent_text: :black}) == :black
+      assert ConfirmDialog.label_color(:cancel, %{}) == :white
+    end
+  end
+
   describe "button_bounds/1" do
     test "centers a single button horizontally in the 420px dialog" do
       [{action, x, y, w, h}] = ConfirmDialog.button_bounds([{:ok, "OK"}])

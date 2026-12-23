@@ -34,6 +34,9 @@ defmodule ScenicWidgets.TextField.Renderer do
   alias Scenic.Primitives
   alias ScenicWidgets.TextField.State
 
+  @doc "How far below the top of a multi-line field its first row is, not scrolled."
+  def rows_top, do: @multiline_row_y_offset
+
   # The top of a row's box — the selection, a search match, the cursor. In
   # multi-line mode rows stack from the top; in single-line mode the text is
   # CENTRED in the frame (it is drawn with text_base: :middle), so a box
