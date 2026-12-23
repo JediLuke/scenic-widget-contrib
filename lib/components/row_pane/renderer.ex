@@ -216,7 +216,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
         true -> theme.button_background
       end
 
-    graph |> box(w, fill) |> centred(button.glyph, w, theme.button_text, theme.font_size)
+    graph |> box(w, fill) |> glyph(button.glyph, w, theme.button_text, theme.font_size)
   end
 
   defp box(graph, w, fill),
@@ -229,6 +229,34 @@ defmodule ScenicWidgets.RowPane.Renderer do
       text_align: :center,
       translate: {w.x + w.w / 2, w.y + baseline(w.h, size)}
     )
+  end
+
+  # The three a list pane wants most are in few monospaced fonts, which draw
+  # an empty box for them, so these are drawn here.
+  defp glyph(graph, "≡", w, fill, size) do
+    {cx, cy, r} = {w.x + w.w / 2, w.y + w.h / 2, size * 0.35}
+
+    for dy <- [-1, 0, 1], reduce: graph do
+      g ->
+        y = cy + dy * r * 0.75
+        Primitives.line(g, {{cx - r, y}, {cx + r, y}}, stroke: {1.5, fill}, cap: :round)
+    end
+  end
+
+  defp glyph(graph, text, w, fill, _size) when text in ["▾", "▸"],
+    do: triangle(graph, w.x + w.w / 2, w.y + w.h / 2, text == "▾", fill)
+
+  defp glyph(graph, text, w, fill, size), do: centred(graph, text, w, fill, size)
+
+  defp triangle(graph, cx, cy, open?, fill) do
+    r = 3.5
+
+    points =
+      if open?,
+        do: {{cx - r, cy - r / 2}, {cx + r, cy - r / 2}, {cx, cy + r}},
+        else: {{cx - r / 2, cy - r}, {cx + r, cy}, {cx - r / 2, cy + r}}
+
+    Primitives.triangle(graph, points, fill: fill)
   end
 
   # Where the baseline goes for text to look centred in a height.
@@ -249,7 +277,10 @@ defmodule ScenicWidgets.RowPane.Renderer do
           fn rows ->
             Enum.reduce(State.visible_indexes(state), rows, &render_row(&2, &1, state))
           end,
-          id: :row_pane_scroll
+          id: :row_pane_scroll,
+          # The driver does not lift a scissor for what follows in the group: a
+          # narrower one, short of the bars, would cut the bars off.
+          overlay_scrollbars: true
         )
         |> ScrollRenderer.render_scrollbars(state.scroll, body,
           color: theme.scrollbar_color,
@@ -394,14 +425,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
   defp row_triangle(graph, %{toggle: nil}, _state), do: graph
 
   defp row_triangle(graph, %{toggle: toggle, row: row}, %State{theme: theme} = state) do
-    {cx, cy, r} = {toggle.x + 4, toggle.h / 2, 3.5}
-
-    points =
-      if row.expanded?,
-        do: {{cx - r, cy - r / 2}, {cx + r, cy - r / 2}, {cx, cy + r}},
-        else: {{cx - r / 2, cy - r}, {cx + r, cy}, {cx - r / 2, cy + r}}
-
-    Primitives.triangle(graph, points, fill: fade(theme.dim_text, state))
+    colour = fade(theme.dim_text, state)
+    triangle(graph, toggle.x + 4, toggle.h / 2, row.expanded?, colour)
   end
 
   defp row_marker(graph, %{row: %{marker: nil}}, _state), do: graph
@@ -452,7 +477,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
       g
       |> box(a, if(hovered?, do: theme.button_active, else: theme.button_background))
-      |> centred(a.action.glyph, a, theme.button_text, theme.font_size)
+      |> glyph(a.action.glyph, a, theme.button_text, theme.font_size)
     end)
   end
 

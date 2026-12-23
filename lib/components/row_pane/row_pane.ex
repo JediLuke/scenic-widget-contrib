@@ -50,6 +50,9 @@ defmodule ScenicWidgets.RowPane do
 
   A sublabel is a second line; if any row has one, all rows are two lines high.
 
+  Glyphs are text in the theme's font, which must have them; `≡`, `▾` and `▸`
+  are drawn whatever the font.
+
   ## Messages in (`Scenic.Scene.put_child/3`)
 
     * `{:set_model, model}`, `{:select, id | nil}`

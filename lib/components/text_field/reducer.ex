@@ -2340,6 +2340,10 @@ defmodule ScenicWidgets.TextField.Reducer do
       state.scroll_link ->
         :linked
 
+      # At the very top the reader is shown what is above the first line.
+      state.scroll.offset_y == 0 ->
+        :top
+
       true ->
         top_row = trunc(state.scroll.offset_y / State.line_height(state)) + 1
 
@@ -2352,6 +2356,7 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # Back to where the link wants it: there may have been no room before.
   defp hold_anchor(%State{} = state, :linked), do: State.rest_on_link(state)
+  defp hold_anchor(%State{} = state, :top), do: state
 
   defp hold_anchor(%State{scroll: scroll} = state, {cursor, old_row}) do
     moved = (display_row(state, cursor) - old_row) * State.line_height(state)

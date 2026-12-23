@@ -399,6 +399,21 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  test "decorations that arrive while the top is in view show the filler above line 1" do
+    pair = start_pair(%{scroll_link: false})
+    put(pair.left, {:set_decorations, decorations(%{fill: %{1 => 3}})})
+    assert offsets(pair.left) == {0, 0}
+    assert Renderer.row_kind(state(pair.left), 1) == :filler
+
+    # Further down, it is the text in view that stays.
+    put(pair.left, {:set_decorations, nil})
+    wheel(pair.left, 0, -5)
+    {_x, before} = offsets(pair.left)
+    assert before > 0
+    put(pair.left, {:set_decorations, decorations(%{fill: %{1 => 3}})})
+    assert offsets(pair.left) == {0, before + 3 * State.line_height(state(pair.left))}
+  end
+
   describe "read_only" do
     @edits [
       {:codepoint, {"x", []}},
