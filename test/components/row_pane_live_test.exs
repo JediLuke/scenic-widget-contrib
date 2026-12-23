@@ -190,6 +190,25 @@ defmodule ScenicWidgets.RowPaneLiveTest do
     assert entry(ctx, :"row_pane_row_lib/a.ex").value == "M"
   end
 
+  test "an action's key acts on the row under the cursor, and only with its modifiers" do
+    drop = %{id: :drop, glyph: "x", tooltip: "Drop it", key: :key_k}
+    rows = [row(1, %{actions: [drop]}), row(2, %{actions: [drop]}), row(3)]
+    ctx = start(model(rows), %{focused: true})
+
+    key(ctx, :key_down)
+    key(ctx, :key_down)
+    key(ctx, :key_k, [:alt, :ctrl])
+    assert events() == [{:row_pane, :action, 2, :drop}]
+    # A key that repeats is one press; without both modifiers it is no action;
+    # and a row may have none.
+    send_input(ctx, {:key, {:key_k, 2, [:ctrl, :alt]}})
+    key(ctx, :key_k, [:ctrl])
+    key(ctx, :key_k, [:ctrl, :alt, :shift])
+    key(ctx, :key_down)
+    key(ctx, :key_k, [:ctrl, :alt])
+    assert events() == []
+  end
+
   test "only rows on screen have names, and they go when the rows do" do
     ctx = start(model(rows(1..1_000)))
     assert named?(ctx, :row_pane_row_1)

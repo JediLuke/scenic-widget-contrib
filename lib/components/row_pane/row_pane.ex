@@ -49,6 +49,9 @@ defmodule ScenicWidgets.RowPane do
         marker: nil | :dot, struck?: false, check: nil | boolean,
         actions: [%{id: :undo, glyph: "x", tooltip: "Undo"}]}
 
+  An action with a `key: :key_x` too answers that key, with Mod and Alt held,
+  while its row is under the cursor and the keys are on the rows.
+
   A sublabel is a second line; if any row has one, all rows are two lines high.
 
   Glyphs are text in the theme's font, which must have them; `≡`, `▾` and `▸`
@@ -304,6 +307,12 @@ defmodule ScenicWidgets.RowPane do
   # Rubbing out what was typed does not need the field clicked first.
   defp key(scene, %State{keys: :rows, header: %{filter: %{}}}, {:key_backspace, 1, _mods} = key),
     do: scene |> focus(:filter) |> to_filter({:key, key})
+
+  defp key(scene, %State{keys: :rows} = state, {key, 1, [_, _] = mods}) do
+    if Enum.sort(mods) == [:alt, :ctrl],
+      do: state |> Reducer.action_key(key) |> settle(scene),
+      else: scene
+  end
 
   defp key(scene, %State{keys: :rows}, {key, action, []}) when action > 0,
     do: reduce(scene, &Reducer.key(&1, key), key, action)

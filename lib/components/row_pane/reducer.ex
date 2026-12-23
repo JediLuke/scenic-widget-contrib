@@ -66,6 +66,14 @@ defmodule ScenicWidgets.RowPane.Reducer do
 
   def key(%State{} = state, _key), do: {state, []}
 
+  @doc "A key with the modifiers of an action's: the cursor row's action that has it."
+  def action_key(%State{cursor: nil} = state, _key), do: {state, []}
+
+  def action_key(%State{} = state, key) do
+    row = State.cursor_row(state)
+    {state, for(%{key: ^key, id: id} <- row.actions, do: {:action, row.id, id})}
+  end
+
   defp move(%State{rows: {}} = state, _by), do: state
   # The first press shows where the cursor is.
   defp move(%State{cursor: nil} = state, _by), do: State.put_cursor(state, 0)
