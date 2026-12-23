@@ -149,6 +149,14 @@ def handle_event({:read_only_edit_attempt, :left, _action}, _from, scene),
 | Param / `:update_settings` key | `host_keys: [{:key_down, [:alt]}]` (default `[]`): keys the field leaves alone, because the host has asked for `:key` too and acts on them. The modifiers are in alphabetical order |
 | Put | `{:go_to, {line, col}}`: the caret there, and its line in the middle of the view though it was in sight already. Reported like any scroll |
 
+What keeps the line at the top of the view where it is: wrapping or folding
+switched in place, and folds that arrive from the store without an edit (a new
+field hears of them with its first text, after `first_visible_line` was
+applied). A caret that was in sight stays in sight, and that comes first.
+
+A view that followed the caret somewhere is stored (`{:view_state, _}`) as one
+that was scrolled is.
+
 ## 4. RowPane
 
 `ScenicWidgets.RowPane`: a list or tree of rows under a header. The host sends
