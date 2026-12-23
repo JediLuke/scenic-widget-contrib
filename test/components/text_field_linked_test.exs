@@ -623,6 +623,70 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     assert top.() == line
   end
 
+  test "a wrapped view that is made narrower, unwrapped and put back is on the same row" do
+    long = Enum.map_join(1..120, "\n", &"head #{&1} #{String.duplicate("word ", 90)}")
+    pair = start_pair(%{initial_text: long, wrap_mode: :word, scroll_link: false})
+    frame = state(pair.left).frame
+    narrow = Widgex.Frame.new(pin: frame.pin.point, size: {250, frame.size.height})
+
+    top = fn ->
+      left = state(pair.left)
+      Renderer.display_to_source_cursor(left, {trunc(left.scroll.offset_y / 20) + 1, 1})
+    end
+
+    # In the middle of a line, which no row begins with at every width.
+    for y <- [3_020, 3_040, 3_060] do
+      put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: y}})
+      {line, col} = top.()
+      put(pair.left, {:update_settings, %{frame: narrow}})
+      assert {^line, narrow_col} = top.()
+      assert narrow_col <= col
+      put(pair.left, {:update_settings, %{wrap_mode: :none}})
+      assert top.() == {line, 1}
+      put(pair.left, {:update_settings, %{wrap_mode: :word}})
+      put(pair.left, {:update_settings, %{frame: frame}})
+      assert top.() == {line, col}
+      assert offsets(pair.left) == {0, y}
+    end
+  end
+
+  test "a view moved to keep the caret in sight goes back when there is room again" do
+    long = Enum.map_join(1..120, "\n", &"head #{&1} #{String.duplicate("word ", 60)}")
+    pair = start_pair(%{initial_text: long, wrap_mode: :word, scroll_link: false})
+    frame = state(pair.left).frame
+    narrow = Widgex.Frame.new(pin: frame.pin.point, size: {300, frame.size.height})
+    put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 2_000}})
+    {last, _} = Renderer.display_to_source_cursor(state(pair.left), {100 + 18, 1})
+    put(pair.left, {:go_to, {last, 1}})
+    put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 2_000}})
+    put(pair.left, {:update_settings, %{frame: narrow}})
+    {0, moved} = offsets(pair.left)
+    assert ScenicWidgets.TextField.State.cursor_on_screen?(state(pair.left))
+    put(pair.left, {:update_settings, %{frame: frame}})
+    assert offsets(pair.left) == {0, 2_000}
+    # But not when the user has gone elsewhere since.
+    put(pair.left, {:update_settings, %{frame: narrow}})
+    assert offsets(pair.left) == {0, moved}
+    wheel(pair.left, 0, -40)
+    put(pair.left, {:update_settings, %{frame: frame}})
+    refute offsets(pair.left) == {0, 2_000}
+  end
+
+  test "a header over the view, taken away again, leaves it to the pixel" do
+    pair = start_pair(%{scroll_link: false})
+    frame = state(pair.left).frame
+    {width, height} = frame.size.box
+    lower = Widgex.Frame.new(pin: frame.pin.point, size: {width, height - 26})
+    put(pair.left, {:go_to, {59, 1}})
+    # The caret's line is the last one that is all in sight.
+    put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 59 * 20 - height + 7}})
+    before = offsets(pair.left)
+    put(pair.left, {:update_settings, %{frame: lower}})
+    assert offsets(pair.left) != before
+    put(pair.left, {:update_settings, %{frame: frame}})
+    assert offsets(pair.left) == before
+  end
+
   test "report_scroll says where the field is, moved or not" do
     pair = start_pair()
     put(pair.left, :report_scroll)

@@ -1208,7 +1208,7 @@ defmodule ScenicWidgets.TextField do
 
     new_state =
       if caret_was_on_screen? and not State.cursor_on_screen?(new_state),
-        do: State.ensure_cursor_visible(new_state),
+        do: new_state |> State.ensure_cursor_visible() |> Reducer.rest_on_anchor(),
         else: new_state
 
     new_state =
@@ -1532,6 +1532,7 @@ defmodule ScenicWidgets.TextField do
               # The previous document's spans do not describe this one; the
               # highlight source republishes for the new document shortly.
               |> Map.put(:highlights, nil)
+              |> Map.put(:top_anchor, nil)
               |> Map.put(:scroll, Widgex.Scroll.ScrollState.clamp(restored_scroll))
               |> Map.put(:restored_view, Map.get(pane_view, :viewed?, true))
               |> State.reset_render_window()

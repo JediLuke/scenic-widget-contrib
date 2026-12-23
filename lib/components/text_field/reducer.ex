@@ -2363,24 +2363,74 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   @doc """
-  After settings that lay the text out in other rows (wrapping, folding), the
-  line that was at the top of `old_state`'s view is at the top of this one's.
+  After settings that lay the text out in other rows (wrapping, folding, the
+  width of wrapped text), what was at the top of `old_state`'s view is at the
+  top of this one's.
+
+  `top_anchor` is what that was: the place in the text, the pixels scrolled
+  past the top of its row, and where the view was left with it. It is kept
+  until the user scrolls away, so a view that is made narrower or lower, moved
+  to show the caret, unwrapped, and then put back, is where it was.
   """
-  def keep_top_line(%State{} = state, %State{scroll: %{offset_y: 0}}), do: state
-
-  def keep_top_line(%State{wrap_mode: wrap, folds: folds} = state, %State{
-        wrap_mode: wrap,
-        folds: folds
-      }),
-      do: state
-
   def keep_top_line(%State{} = state, %State{} = old_state) do
-    alias ScenicWidgets.TextField.Renderer
-    top_row = trunc(old_state.scroll.offset_y / State.line_height(old_state)) + 1
-    cursor = Renderer.display_to_source_cursor(old_state, {top_row, 1})
-    top = (display_row(state, cursor) - 1) * State.line_height(state)
-    %{state | scroll: ScrollState.clamp(%{state.scroll | offset_y: top})}
+    same_rows? = same_rows?(state, old_state)
+
+    case held_anchor(old_state) do
+      nil when same_rows? -> rest_on_anchor(state, anchor(old_state, top_of(old_state)))
+      nil -> place(state, anchor(old_state, top_of(old_state)), same_rows?)
+      held -> place(state, held, same_rows?)
+    end
   end
+
+  @doc "The view was moved for the caret's sake: that is not leaving the anchor."
+  def rest_on_anchor(%State{top_anchor: {at, past, _y}} = state),
+    do: rest_on_anchor(state, {at, past})
+
+  defp rest_on_anchor(state, {at, past}),
+    do: %{state | top_anchor: {at, past, state.scroll.offset_y}}
+
+  defp place(state, {at, past} = anchor, same_rows?) do
+    # Rows that are gone (filler above the line) are not scrolled past.
+    past = if same_rows? or (past >= 0 and past < State.line_height(state)), do: past, else: 0
+    scroll = ScrollState.clamp(%{state.scroll | offset_y: offset_of(state, at) + past})
+    rest_on_anchor(%{state | scroll: scroll}, anchor)
+  end
+
+  defp same_rows?(%State{wrap_mode: wrap, folds: folds} = state, %State{
+         wrap_mode: wrap,
+         folds: folds,
+         font: %{size: size},
+         frame: old_frame
+       }),
+       do:
+         state.font.size == size and
+           (wrap == :none or state.frame.size.width == old_frame.size.width)
+
+  defp same_rows?(_state, _old_state), do: false
+
+  defp anchor(state, at), do: {at, state.scroll.offset_y - offset_of(state, at)}
+
+  # A view that was not scrolled is not scrolled after, whatever is above line 1.
+  defp top_of(%State{scroll: %{offset_y: 0}}), do: :start
+
+  defp top_of(%State{} = state),
+    do: ScenicWidgets.TextField.Renderer.display_to_source_cursor(state, {top_row(state), 1})
+
+  defp offset_of(_state, :start), do: 0
+  defp offset_of(state, at), do: (display_row(state, at) - 1) * State.line_height(state)
+
+  defp held_anchor(%State{top_anchor: nil}), do: nil
+
+  defp held_anchor(%State{top_anchor: {at, past, y}} = state) do
+    cond do
+      state.scroll.offset_y == y -> {at, past}
+      # Rows that came or went above it have moved both together.
+      at != :start and display_row(state, at) == top_row(state) -> anchor(state, at)
+      true -> nil
+    end
+  end
+
+  defp top_row(state), do: trunc(state.scroll.offset_y / State.line_height(state)) + 1
 
   # Back to where the link wants it: there may have been no room before.
   defp hold_anchor(%State{} = state, :linked), do: State.rest_on_link(state)

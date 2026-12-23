@@ -220,6 +220,10 @@ defmodule ScenicWidgets.TextField.State do
     :scroll_link,
     :linked_scroll,
 
+    # What belongs at the top of the view: {{line, col} | :start, pixels past
+    # its row, the offset_y it was left at}, or nil. See Reducer.keep_top_line/2.
+    :top_anchor,
+
     # False opens every fold and refuses new ones. `kept_folds` then holds the
     # document's own (nil while folding is on), for when it is turned back on.
     :folding,
@@ -421,6 +425,7 @@ defmodule ScenicWidgets.TextField.State do
       # Linked scrolling
       scroll_link: Map.get(data, :scroll_link, false),
       linked_scroll: nil,
+      top_anchor: nil,
       folding: true,
       kept_folds: nil,
       host_keys: Map.get(data, :host_keys, []),
