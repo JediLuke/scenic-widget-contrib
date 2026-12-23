@@ -8,7 +8,7 @@ defmodule ScenicWidgets.Menu.Model do
 
   defmodule Toggle do
     @enforce_keys [:id, :label, :checked?]
-    defstruct [:id, :label, :checked?, :tooltip, enabled?: true]
+    defstruct [:id, :label, :checked?, :shortcut, :tooltip, enabled?: true]
   end
 
   defmodule Radio do

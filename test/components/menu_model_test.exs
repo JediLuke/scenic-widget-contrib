@@ -86,4 +86,10 @@ defmodule ScenicWidgets.Menu.ModelTest do
 
     assert %Slider{value: 22} = State.find_item(updated, :size)
   end
+
+  test "a toggle can have a shortcut, shown like an item's" do
+    toggle = %ScenicWidgets.Menu.Model.Toggle{id: "t", label: "T", checked?: true, shortcut: "F2"}
+    assert ScenicWidgets.Menu.Model.item_shortcut(toggle) == "F2"
+    assert ScenicWidgets.Menu.Model.item_shortcut(%{toggle | shortcut: nil}) == nil
+  end
 end
