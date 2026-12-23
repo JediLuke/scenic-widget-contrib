@@ -339,21 +339,20 @@ defmodule ScenicWidgets.TextField.Renderer do
             line_mapping
             |> Enum.with_index(1)
             |> Enum.filter(fn {_entry, n} -> n >= gutter_first and n <= gutter_last end)
-            |> Enum.reduce(inner_g, fn {{source_line_num, is_first_of_source}, display_line_num},
-                                       g ->
+            |> Enum.reduce(inner_g, fn {{source_line_num, row_kind}, display_line_num}, g ->
               y_pos = (display_line_num - 1) * line_height + line_height
               # Right-align
               x_pos = gutter_width - 10
 
               # Only show line number for first display line of each source line
-              line_text = if is_first_of_source, do: "#{source_line_num}", else: ""
+              line_text = if row_kind == :first, do: "#{source_line_num}", else: ""
 
               g
               |> maybe_render_fold_triangle(
                 state,
                 source_line_num,
                 display_line_num,
-                is_first_of_source,
+                row_kind,
                 foldable_lines,
                 line_height
               )
@@ -383,7 +382,7 @@ defmodule ScenicWidgets.TextField.Renderer do
          state,
          source_line,
          display_line,
-         true,
+         :first,
          foldable_lines,
          line_height
        ) do
@@ -413,7 +412,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     end
   end
 
-  defp maybe_render_fold_triangle(graph, _state, _source, _display, _first, _foldable, _height),
+  defp maybe_render_fold_triangle(graph, _state, _source, _display, _kind, _foldable, _height),
     do: graph
 
   defp update_fold_gutter_if_changed(graph, old_state, new_state) do
@@ -796,7 +795,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     texts = run_source_texts(state.lines, runs)
 
     runs
-    |> Enum.reduce(%{}, fn {source, {first_row, segments}}, acc ->
+    |> Enum.reduce(%{}, fn {source, {first_row, segments, _summary}}, acc ->
       source_text = Map.fetch!(texts, source)
 
       case Map.get(highlights, source) do
@@ -1047,7 +1046,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     texts = run_source_texts(state.lines, runs)
 
     runs
-    |> Enum.reduce(graph, fn {source, {first_row, segments}}, acc_graph ->
+    |> Enum.reduce(graph, fn {source, {first_row, segments, summary}}, acc_graph ->
       source_text = Map.fetch!(texts, source)
 
       # Selected character range on this source line, 0-based, end-exclusive.
@@ -1058,22 +1057,16 @@ defmodule ScenicWidgets.TextField.Renderer do
           do: sel_end_col - 1,
           else: String.length(source_text)
 
-      {segments, summary} = split_fold_summary(state, source, segments)
-      summary_row = first_row + length(segments)
-
+      # A selection that runs past a folded header's end takes the hidden
+      # lines, so the "… N lines" row is lit: otherwise only the line after
+      # the fold looked selected, and typing removed the whole block unseen
+      # (QA B-205).
       acc_graph =
-        if summary != nil and source < sel_end_line and summary_row >= first and
-             summary_row <= last,
-           do:
-             highlight_fold_summary(
-               acc_graph,
-               state,
-               summary,
-               summary_row,
-               x_offset,
-               selection_color
-             ),
-           else: acc_graph
+        for {row, text} <- summary,
+            source < sel_end_line and row >= first and row <= last,
+            reduce: acc_graph do
+          g -> highlight_fold_summary(g, state, text, row, x_offset, selection_color)
+        end
 
       segments
       |> segment_source_starts(source_text)
@@ -1110,17 +1103,6 @@ defmodule ScenicWidgets.TextField.Renderer do
         end
       end)
     end)
-  end
-
-  # A folded header's run ends with its "… N lines" row, which is no text of
-  # the source line. A selection that runs past the header's end takes the
-  # hidden lines, so that row is lit: otherwise only the line after the fold
-  # looked selected, and typing removed the whole block unseen (QA B-205).
-  defp split_fold_summary(%State{folds: folds} = state, source, segments) do
-    if folds != nil and MapSet.member?(folds, source) and
-         ScenicWidgets.TextField.Folding.hiding_header(state.lines, folds, source + 1) != nil,
-       do: {Enum.drop(segments, -1), List.last(segments)},
-       else: {segments, nil}
   end
 
   defp highlight_fold_summary(graph, state, summary, row, x_offset, selection_color) do
@@ -1171,9 +1153,8 @@ defmodule ScenicWidgets.TextField.Renderer do
     |> Enum.filter(fn {{line, _col, _text}, _idx} -> Map.has_key?(runs, line) end)
     |> Enum.group_by(fn {{line, _col, _text}, _idx} -> line end)
     |> Enum.reduce(graph, fn {line, line_matches}, acc_graph ->
-      {first_row, segments} = Map.fetch!(runs, line)
+      {first_row, segments, _summary} = Map.fetch!(runs, line)
       source_text = Map.fetch!(texts, line)
-      {segments, _summary} = split_fold_summary(state, line, segments)
 
       rows =
         segments
@@ -1234,28 +1215,36 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   # Source lines with at least one display row inside first..last, as
-  # %{source_line => {first_display_row, [segment_text]}}. Walks the projection
+  # %{source_line => {first_display_row, [segment_text], [{row, summary_text}]}}.
+  # The segments are the line's own text; a folded header's "… N lines" row is
+  # kept apart, because it is no text of the source line. Walks the projection
   # once, in step with its mapping, and stops after the run that covers `last`.
   defp windowed_source_runs(display_lines, mapping, first, last) do
     collect_runs(display_lines, mapping, 1, first, last, nil, %{})
   end
 
-  defp collect_runs([text | texts], [{source, _} | rest], row, first, last, run, acc) do
-    case run do
-      {^source, start, segments} ->
-        collect_runs(texts, rest, row + 1, first, last, {source, start, [text | segments]}, acc)
+  defp collect_runs([text | texts], [{source, kind} | rest], row, first, last, run, acc) do
+    cond do
+      kind == :first and row > last ->
+        flush_run(run, first, acc)
 
-      _ ->
+      kind == :first ->
         acc = flush_run(run, first, acc)
+        collect_runs(texts, rest, row + 1, first, last, {source, row, [text], []}, acc)
 
-        if row > last,
-          do: acc,
-          else: collect_runs(texts, rest, row + 1, first, last, {source, row, [text]}, acc)
+      kind == :wrap ->
+        {^source, start, segments, summary} = run
+        run = {source, start, [text | segments], summary}
+        collect_runs(texts, rest, row + 1, first, last, run, acc)
+
+      kind == :fold_summary ->
+        {^source, start, segments, summary} = run
+        run = {source, start, segments, [{row, text} | summary]}
+        collect_runs(texts, rest, row + 1, first, last, run, acc)
     end
   end
 
-  defp collect_runs(_texts, _mapping, _row, first, _last, run, acc),
-    do: flush_run(run, first, acc)
+  defp collect_runs([], [], _row, first, _last, run, acc), do: flush_run(run, first, acc)
 
   # The text of each source line in `runs`, from one walk of the document.
   # `Enum.at` per drawn row walked it again for every row: ~0.8 ms a row
@@ -1274,9 +1263,9 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp flush_run(nil, _first, acc), do: acc
 
-  defp flush_run({source, start, segments}, first, acc) do
-    if start + length(segments) - 1 >= first,
-      do: Map.put(acc, source, {start, Enum.reverse(segments)}),
+  defp flush_run({source, start, segments, summary}, first, acc) do
+    if start + length(segments) + length(summary) - 1 >= first,
+      do: Map.put(acc, source, {start, Enum.reverse(segments), Enum.reverse(summary)}),
       else: acc
   end
 
@@ -2145,30 +2134,34 @@ defmodule ScenicWidgets.TextField.Renderer do
         _ -> %{}
       end
 
-    {lines, mapping, memo, _seen} =
-      Enum.reduce(visible_source_lines(state), {[], [], %{}, MapSet.new()}, fn
-        {source_num, source_line}, {line_acc, mapping_acc, memo_acc, seen} ->
+    {lines, mapping, memo} =
+      Enum.reduce(visible_source_lines(state), {[], [], %{}}, fn
+        {source_num, kind, text}, {line_acc, mapping_acc, memo_acc} ->
           wrapped =
             case previous do
-              %{^source_line => wrapped} -> wrapped
-              _ -> wrap_for_mode(source_line, max_width, state)
+              %{^text => wrapped} -> wrapped
+              _ -> wrap_for_mode(text, max_width, state)
             end
 
-          first_source_row? = not MapSet.member?(seen, source_num)
-
-          entries =
-            wrapped
-            |> Enum.with_index()
-            |> Enum.map(fn {_text, index} ->
-              {source_num, first_source_row? and index == 0}
-            end)
-
-          {Enum.reverse(wrapped, line_acc), Enum.reverse(entries, mapping_acc),
-           Map.put(memo_acc, source_line, wrapped), MapSet.put(seen, source_num)}
+          {Enum.reverse(wrapped, line_acc), map_rows(wrapped, source_num, kind, mapping_acc),
+           Map.put(memo_acc, text, wrapped)}
       end)
 
     {Enum.reverse(lines), Enum.reverse(mapping), {layout_key, memo}}
   end
+
+  # One mapping entry per display row, `{source_line, kind}`:
+  #
+  #   :first         the row a source line starts on
+  #   :wrap          a continuation of the row above
+  #   :fold_summary  the "… N lines" row under a folded header
+  #
+  # Prepended in reverse, as the rows themselves are.
+  defp map_rows([_first | rest], source, :first, acc),
+    do: Enum.reduce(rest, [{source, :first} | acc], fn _, acc -> [{source, :wrap} | acc] end)
+
+  defp map_rows(rows, source, :fold_summary, acc),
+    do: Enum.reduce(rows, acc, fn _, acc -> [{source, :fold_summary} | acc] end)
 
   # Convert source cursor position to display cursor position
   # When lines wrap, we need to find which display line the cursor is on
@@ -2193,7 +2186,9 @@ defmodule ScenicWidgets.TextField.Renderer do
           display_lines
           |> Enum.drop(first_row - 1)
           |> Enum.zip(Enum.drop(mapping, first_row - 1))
-          |> Enum.take_while(fn {_text, {source, _}} -> source == source_line end)
+          |> Enum.take_while(fn {_text, {source, kind}} ->
+            source == source_line and kind in [:first, :wrap]
+          end)
           |> Enum.map(&elem(&1, 0))
 
         source_text = Enum.at(state.lines, source_line - 1, "")
@@ -2205,7 +2200,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   # 1-based display row of the first row projected from `source_line`, or nil
   # when the line is hidden inside a fold.
   defp first_display_row(mapping, source_line) do
-    case Enum.find_index(mapping, fn {source, _} -> source == source_line end) do
+    case Enum.find_index(mapping, &(&1 == {source_line, :first})) do
       nil -> nil
       index -> index + 1
     end
@@ -2269,8 +2264,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       row_end =
         source_offset_after(Enum.drop(through_row, -1), source_text) + String.length(row_text)
 
-      if match?({^source_line, _}, Enum.at(mapping, row)) and
-           not fold_placeholder_row?(state, row + 1) do
+      if Enum.at(mapping, row) == {source_line, :wrap} do
         last_col + max(source_offset_after(through_row, source_text) - row_end - 1, 0)
       else
         last_col + max(String.length(source_text) - row_end, 0)
@@ -2290,25 +2284,26 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   @doc """
-  Whether a display row is the "… N lines" summary under a folded header: the
-  last row projected from a folded header whose next line it hides. It maps
-  back to the header, so a vertical move steps over it (QA B-190).
+  Whether a display row is the "… N lines" summary under a folded header. It
+  maps back to the header, so a vertical move steps over it (QA B-190).
   """
-  def fold_placeholder_row?(%State{folds: folds} = state, display_row) do
+  def fold_placeholder_row?(%State{} = state, display_row),
+    do: row_kind(state, display_row) == :fold_summary
+
+  @doc """
+  What a display row is: `:first`, `:wrap` or `:fold_summary` (see
+  `map_rows/4`), or nil past either end of the document.
+  """
+  def row_kind(%State{} = state, display_row) when display_row >= 1 do
     {_display_lines, mapping} = projection(state)
 
-    case Enum.slice(mapping, max(display_row - 1, 0), 2) do
-      [{source, _}, {source, _}] ->
-        false
-
-      [{source, _} | _] ->
-        MapSet.member?(folds || MapSet.new(), source) and
-          ScenicWidgets.TextField.Folding.hiding_header(state.lines, folds, source + 1) != nil
-
-      [] ->
-        false
+    case Enum.at(mapping, display_row - 1) do
+      {_source, kind} -> kind
+      nil -> nil
     end
   end
+
+  def row_kind(%State{}, _display_row), do: nil
 
   @doc "The text drawn on one display row — what a click's X is measured against."
   def display_row_text(%State{} = state, display_row) do
@@ -2344,7 +2339,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     {_display_lines, mapping} = projection(state)
 
     case Enum.at(mapping, display_line - 1) || List.last(mapping) do
-      {source, _first?} -> source
+      {source, _kind} -> source
       nil -> 1
     end
   end
@@ -2355,11 +2350,12 @@ defmodule ScenicWidgets.TextField.Renderer do
     ScenicWidgets.TextField.Folding.projection(lines, folds)
     |> Enum.flat_map(fn
       {line, text, 0} ->
-        [{line, text}]
+        [{line, :first, text}]
 
       {line, text, count} ->
         indent = fold_summary_indent(text, state.tab_width || 2)
-        [{line, text}, {line, indent <> "… #{count} #{if count == 1, do: "line", else: "lines"}"}]
+        summary = "… #{count} #{if count == 1, do: "line", else: "lines"}"
+        [{line, :first, text}, {line, :fold_summary, indent <> summary}]
     end)
   end
 
