@@ -197,6 +197,14 @@ defmodule ScenicWidgets.TextField.State do
     :highlights,
     :highlight_styles,
 
+    # Row decorations (see ScenicWidgets.TextField.Decorations): the source
+    # that publishes them, the set on show (shifted through every edit), and
+    # how each kind is drawn: %{kind => %{bg: color, strong: color}}, plus
+    # :filler_bg and :mark, each a colour.
+    :decoration_source,
+    :decorations,
+    :decoration_styles,
+
     # Search state
     # Current search string (nil = not searching)
     :search_query,
@@ -380,6 +388,11 @@ defmodule ScenicWidgets.TextField.State do
       highlight_source: Map.get(data, :highlight_source),
       highlights: nil,
       highlight_styles: Map.get(data, :highlight_styles, %{}),
+
+      # Row decorations
+      decoration_source: Map.get(data, :decoration_source),
+      decorations: nil,
+      decoration_styles: Map.get(data, :decoration_styles, %{}),
 
       # Search state
       search_query: nil,
@@ -639,6 +652,24 @@ defmodule ScenicWidgets.TextField.State do
   def color(%__MODULE__{colors: colors}, key) when is_map(colors),
     do: Map.get(colors, key) || Map.fetch!(@default_colors, key)
 
+  # Greys that read over a dark or a light page: a host that wants its kinds
+  # told apart says how through `decoration_styles`.
+  @default_decoration_style %{bg: {128, 128, 128, 45}, strong: {128, 128, 128, 100}}
+  @default_decoration_colors %{filler_bg: {128, 128, 128, 25}, mark: {128, 128, 128}}
+
+  @doc "How a decoration kind is drawn: `%{bg: color, strong: color}`."
+  def decoration_style(%__MODULE__{decoration_styles: styles}, kind) when is_atom(kind) do
+    case styles do
+      %{^kind => style} -> Map.merge(@default_decoration_style, style)
+      _ -> @default_decoration_style
+    end
+  end
+
+  @doc "The colour of filler rows (`:filler_bg`) or of gutter marks (`:mark`)."
+  def decoration_color(%__MODULE__{decoration_styles: styles}, key)
+      when key in [:filler_bg, :mark],
+      do: styles |> Map.take([key]) |> Enum.into(@default_decoration_colors) |> Map.fetch!(key)
+
   defp calculate_max_lines(frame, font) do
     line_height = font.size
     trunc(frame.size.height / line_height)
@@ -746,20 +777,21 @@ defmodule ScenicWidgets.TextField.State do
     do: width + 10
 
   @doc """
-  Calculate the required gutter width for the current number of lines.
-  Returns width in pixels that fits the largest line number plus padding.
+  The gutter's width in pixels for the text and decorations on show: the line
+  number column (`gutter_width/3`) and, right of it, the mark column.
   """
-  def calculate_gutter_width(%__MODULE__{show_line_numbers: false}), do: 0
+  def calculate_gutter_width(%__MODULE__{} = state),
+    do: gutter_width(state.show_line_numbers, state.lines, state.font) + mark_column_width(state)
 
-  def calculate_gutter_width(%__MODULE__{show_line_numbers: true, lines: lines} = state) do
-    line_count = length(lines)
-    digit_count = if line_count == 0, do: 1, else: trunc(:math.log10(max(1, line_count))) + 1
-    # Minimum 2 digits, plus padding on each side
-    digits_to_show = max(2, digit_count)
-    digit_width = char_width(state, "0")
-    # Width = digits + padding (10px on left, 10px on right)
-    trunc(digits_to_show * digit_width) + 20
-  end
+  @doc """
+  The gutter column that decoration marks are drawn in. It exists only while
+  decorations are present, even ones that hold no mark, so that it does not
+  come and go with the first mark. It sits right of the line numbers: they
+  stay where they are when it appears, and the text moves over by its width.
+  """
+  def mark_column_width(%__MODULE__{decorations: nil}), do: 0
+  def mark_column_width(%__MODULE__{show_line_numbers: false}), do: 0
+  def mark_column_width(%__MODULE__{font: %{size: size}}), do: trunc(size * 0.6) + 6
 
   @doc """
   Update the gutter width if needed based on line count.
@@ -926,7 +958,7 @@ defmodule ScenicWidgets.TextField.State do
   line numbers are shown). Used when settings are applied in place.
   """
   def recalculate_line_number_width(%__MODULE__{} = state) do
-    %{state | line_number_width: gutter_width(state.show_line_numbers, state.lines, state.font)}
+    %{state | line_number_width: calculate_gutter_width(state)}
   end
 
   def click_to_cursor(%__MODULE__{scroll: scroll} = state, {click_x, click_y}) do
@@ -949,10 +981,13 @@ defmodule ScenicWidgets.TextField.State do
     # Calculate DISPLAY row from Y coordinate. A click below the text is a click
     # on the last row: clamp BEFORE measuring X, or X is measured against the
     # empty row under the text and every such click lands in column 1.
+    # A click on a filler row, which has no text, is one on the nearest row
+    # that has.
     display_line =
       (div(max(trunc(content_y), 0), line_height) + 1)
       |> max(1)
       |> min(ScenicWidgets.TextField.Renderer.display_row_count(state))
+      |> then(&ScenicWidgets.TextField.Renderer.nearest_text_row(state, &1))
 
     # X is measured against the row that was actually clicked, which under word
     # wrap is a segment of a source line rather than the whole of it. Measuring

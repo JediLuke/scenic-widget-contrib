@@ -12,6 +12,7 @@ defmodule ScenicWidgets.TextField.Reducer do
   - {:event, event_data, state} - State changed, notify parent
   """
 
+  alias ScenicWidgets.TextField.Decorations
   alias ScenicWidgets.TextField.State
   alias Widgex.Scroll.ScrollController
   alias Widgex.Scroll.ScrollState
@@ -1727,7 +1728,7 @@ defmodule ScenicWidgets.TextField.Reducer do
     alias ScenicWidgets.TextField.Renderer
 
     {row, goal} = active_display(state) || Renderer.source_to_display_cursor(state, cursor)
-    target_row = step_over_fold_summary(state, row + step, step)
+    target_row = step_over_synthetic_rows(state, row + step, step)
 
     new_state =
       if target_row >= 1 and target_row <= Renderer.display_row_count(state) do
@@ -1787,21 +1788,21 @@ defmodule ScenicWidgets.TextField.Reducer do
   end
 
   # A row (Up/Down) refuses to leave the document; a page (Page Up/Down) stops
-  # at its first or last row, as Sublime's does. Either way a fold summary is
-  # stepped over in the direction of travel: it is a row on screen with no
-  # text to put the caret on.
+  # at its first or last row, as Sublime's does. Either way fold summaries and
+  # filler are stepped over in the direction of travel: they are rows on
+  # screen with no text to put the caret on.
   defp display_step_target(state, row, step) when abs(step) == 1,
-    do: step_over_fold_summary(state, row + step, step)
+    do: step_over_synthetic_rows(state, row + step, step)
 
   defp display_step_target(state, row, step) do
     last = ScenicWidgets.TextField.Renderer.display_row_count(state)
     target = (row + step) |> max(1) |> min(last)
     dir = if step > 0, do: 1, else: -1
-    stepped = step_over_fold_summary(state, target, dir)
+    stepped = step_over_synthetic_rows(state, target, dir)
 
     if stepped >= 1 and stepped <= last,
       do: stepped,
-      else: step_over_fold_summary(state, target, -dir)
+      else: step_over_synthetic_rows(state, target, -dir)
   end
 
   # A page is the rows the frame shows.
@@ -1810,9 +1811,11 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   # A folded header's "… N lines" row maps back to the header: a move onto it
   # went nowhere, and passing a fold took two presses of Down (QA B-190).
-  defp step_over_fold_summary(state, target_row, step) do
-    if ScenicWidgets.TextField.Renderer.fold_placeholder_row?(state, target_row),
-      do: target_row + step,
+  # Filler has no text either, and comes in runs. Past the document's edge
+  # there is no row at all, and the callers refuse to go there.
+  defp step_over_synthetic_rows(state, target_row, step) do
+    if ScenicWidgets.TextField.Renderer.row_kind(state, target_row) in [:fold_summary, :filler],
+      do: step_over_synthetic_rows(state, target_row + step, step),
       else: target_row
   end
 
@@ -1823,11 +1826,13 @@ defmodule ScenicWidgets.TextField.Reducer do
     Renderer.display_to_source_cursor(state, {target_row, clamped})
   end
 
-  # The fast path: with no wrapping and no folds, a display row IS a source
-  # line, and projecting the whole document on every arrow key would be pure
-  # waste.
+  # The fast path: with no wrapping, folds or filler, a display row IS a
+  # source line, and projecting the whole document on every arrow key would be
+  # pure waste.
   defp display_equals_source?(%State{wrap_mode: :none} = state),
-    do: state.folds == nil or MapSet.size(state.folds) == 0
+    do:
+      (state.folds == nil or MapSet.size(state.folds) == 0) and
+        not Decorations.any_fill?(state.decorations)
 
   defp display_equals_source?(_state), do: false
 
@@ -2187,13 +2192,13 @@ defmodule ScenicWidgets.TextField.Reducer do
     {content_width, display_line_count, state} =
       case wrap_mode do
         :none ->
-          # No wrapping: content width is the widest line, height is line count
+          # No wrapping: content width is the widest line, height is the rows
           visible_lines = visible_source_texts(state, lines)
           {max_line_width, state} = widest_line_width(state, visible_lines)
 
           # Add padding for cursor at end of line
           content_w = max(scroll.viewport_width, max_line_width + 40)
-          {content_w, length(visible_lines), state}
+          {content_w, length(state.display_lines), state}
 
         _wrap ->
           # Word/char wrapping: content fits the viewport width; the height is

@@ -104,6 +104,21 @@ defmodule ScenicWidgets.TextField.Folding do
   the line-count change, and one whose header line was itself edited goes.
   """
   def shift_after_edit(folds, old_lines, new_lines) do
+    {prefix, edit_end, delta} = edited_span(old_lines, new_lines)
+
+    for header <- folds,
+        header <= prefix or header > edit_end,
+        into: MapSet.new(),
+        do: if(header <= prefix, do: header, else: header + delta)
+  end
+
+  @doc """
+  What an edit touched, as `{prefix, edit_end, delta}`. The first `prefix`
+  lines are the same in both versions; the old lines `prefix + 1..edit_end`
+  were edited; every old line after `edit_end` moved by `delta`. The range is
+  empty when lines were only inserted.
+  """
+  def edited_span(old_lines, new_lines) do
     old_count = length(old_lines)
     new_count = length(new_lines)
     prefix = common_prefix(old_lines, new_lines, 0)
@@ -114,12 +129,7 @@ defmodule ScenicWidgets.TextField.Folding do
         min(old_count, new_count) - prefix
       )
 
-    edit_end = old_count - suffix
-
-    for header <- folds,
-        header <= prefix or header > edit_end,
-        into: MapSet.new(),
-        do: if(header <= prefix, do: header, else: header + new_count - old_count)
+    {prefix, old_count - suffix, new_count - old_count}
   end
 
   defp common_prefix([same | old_rest], [same | new_rest], count),

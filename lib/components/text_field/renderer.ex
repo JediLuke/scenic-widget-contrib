@@ -45,6 +45,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   def row_top(%State{} = state, row),
     do: (row - 1) * State.line_height(state) + @multiline_row_y_offset
 
+  alias ScenicWidgets.TextField.Decorations
   alias ScenicWidgets.TextField.MatchingBrace
   alias ScenicWidgets.TextField.Wrapping
   require Logger
@@ -99,7 +100,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp display_cache_key(%State{} = state) do
     {state.lines, state.folds, state.wrap_mode, content_area_width(state), state.font,
-     state.tab_width}
+     state.tab_width, Decorations.fill(state.decorations)}
   end
 
   defp display_cache_valid?(%State{} = state) do
@@ -123,30 +124,96 @@ defmodule ScenicWidgets.TextField.Renderer do
   Update render - intelligently updates only what changed.
   """
   def update_render(graph, old_state, new_state) do
-    # If gutter width changed, need full rebuild of gutter and content areas
-    graph =
-      if old_state.line_number_width != new_state.line_number_width do
-        rebuild_gutter_and_content(graph, new_state)
-      else
-        graph
-        |> update_border_if_changed(old_state, new_state)
-        |> update_gutter_scroll(old_state, new_state)
-        |> update_content_scroll(old_state, new_state)
-        |> update_lines_if_changed(old_state, new_state)
-        |> update_placeholder_if_changed(old_state, new_state)
-        |> update_highlights_if_changed(old_state, new_state)
-        |> update_semantic_if_changed(old_state, new_state)
-        |> update_line_numbers_if_changed(old_state, new_state)
-        |> update_fold_gutter_if_changed(old_state, new_state)
-        |> update_selection_if_changed(old_state, new_state)
-        |> update_search_matches_if_changed(old_state, new_state)
-        |> update_matching_braces_if_changed(old_state, new_state)
-        |> update_cursor_guides_if_changed(old_state, new_state)
-        |> update_cursor_if_changed(old_state, new_state)
-        |> update_scrollbars_if_changed(old_state, new_state)
-      end
+    # A changed gutter width moves everything beside it.
+    if old_state.line_number_width != new_state.line_number_width do
+      rebuild_gutter_and_content(graph, new_state)
+    else
+      graph
+      |> update_border_if_changed(old_state, new_state)
+      |> update_content(old_state, new_state)
+      |> update_gutter(old_state, new_state)
+    end
+  end
 
-    graph
+  # The content area is rebuilt at most once an update, however many reasons
+  # there are for it: each costs a screenful of primitives (10-25 ms), and
+  # Enter on a selection used to pay for two or three.
+  defp update_content(graph, old_state, new_state) do
+    if content_stale?(old_state, new_state) do
+      rebuild_content_area(graph, new_state)
+    else
+      graph
+      |> translate_content_scroll(old_state, new_state)
+      |> update_lines_if_changed(old_state, new_state)
+      |> update_semantic_if_changed(old_state, new_state)
+      |> update_matching_braces_if_changed(old_state, new_state)
+      |> update_cursor_guides_if_changed(old_state, new_state)
+      |> update_cursor_if_changed(old_state, new_state)
+      |> update_scrollbar_thumbs(old_state.scroll, new_state.scroll, new_state)
+    end
+  end
+
+  # Whether a change needs primitives added or removed, which modifying the
+  # ones there cannot do.
+  defp content_stale?(old_state, new_state) do
+    visible_window_changed?(old_state, new_state) or
+      old_state.selection != new_state.selection or
+      old_state.search_matches != new_state.search_matches or
+      old_state.search_current_index != new_state.search_current_index or
+      old_state.folds != new_state.folds or
+      old_state.highlights != new_state.highlights or
+      old_state.highlight_styles != new_state.highlight_styles or
+      decorations_stale?(old_state, new_state) or
+      scrollbars_differ?(old_state.scroll, new_state.scroll) or
+      lines_need_rebuild?(old_state, new_state) or
+      placeholder_visible?(old_state) != placeholder_visible?(new_state)
+  end
+
+  # An edit that keeps the row count edits the primitives that exist, i.e.
+  # only the ones inside the rendered window: a rebuild would make every
+  # keystroke in a long file pay for a screenful. Highlighted rows are groups
+  # of runs, not one text primitive, so with highlighting on the rebuild is
+  # the simple correct path.
+  defp lines_need_rebuild?(%State{lines: lines}, %State{lines: lines}), do: false
+
+  defp lines_need_rebuild?(old_state, new_state),
+    do:
+      highlighting_active?(new_state) or
+        length(wrap_lines(old_state)) != length(wrap_lines(new_state))
+
+  # Row rectangles are as wide as the content, so a longer line stretches them.
+  defp decorations_stale?(%State{decorations: nil}, %State{decorations: nil}), do: false
+
+  defp decorations_stale?(old_state, new_state),
+    do:
+      old_state.decorations != new_state.decorations or
+        old_state.scroll.content_width != new_state.scroll.content_width
+
+  defp scrollbars_differ?(old_scroll, new_scroll) do
+    alias Widgex.Scroll.ScrollState
+
+    ScrollState.scrollable_x?(old_scroll) != ScrollState.scrollable_x?(new_scroll) or
+      ScrollState.scrollable_y?(old_scroll) != ScrollState.scrollable_y?(new_scroll)
+  end
+
+  defp update_gutter(graph, %State{show_line_numbers: true} = old_state, new_state) do
+    if gutter_stale?(old_state, new_state),
+      do: rebuild_gutter(graph, new_state),
+      else: update_gutter_scroll(graph, old_state, new_state)
+  end
+
+  defp update_gutter(graph, _old_state, _new_state), do: graph
+
+  # Line numbers sit on display rows, so a changed row count moves them even
+  # when no line was added.
+  defp gutter_stale?(old_state, new_state) do
+    visible_window_changed?(old_state, new_state) or
+      old_state.folds != new_state.folds or
+      old_state.fold_hover_line != new_state.fold_hover_line or
+      old_state.decorations != new_state.decorations or
+      (old_state.lines != new_state.lines and
+         (length(old_state.lines) != length(new_state.lines) or
+            length(wrap_lines(old_state)) != length(wrap_lines(new_state))))
   end
 
   defp render_gutter_menu_layer(graph, %State{gutter_menu: nil}, _x_shift, _id), do: graph
@@ -341,8 +408,8 @@ defmodule ScenicWidgets.TextField.Renderer do
             |> Enum.filter(fn {_entry, n} -> n >= gutter_first and n <= gutter_last end)
             |> Enum.reduce(inner_g, fn {{source_line_num, row_kind}, display_line_num}, g ->
               y_pos = (display_line_num - 1) * line_height + line_height
-              # Right-align
-              x_pos = gutter_width - 10
+              # Right-align, clear of the mark column when there is one
+              x_pos = gutter_width - State.mark_column_width(state) - 10
 
               # Only show line number for first display line of each source line
               line_text = if row_kind == :first, do: "#{source_line_num}", else: ""
@@ -364,6 +431,7 @@ defmodule ScenicWidgets.TextField.Renderer do
                 text_align: :right,
                 id: {:line_number, display_line_num}
               )
+              |> render_decoration_mark(state, source_line_num, row_kind, y_pos)
             end)
           end,
           id: :gutter_content,
@@ -415,19 +483,111 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp maybe_render_fold_triangle(graph, _state, _source, _display, _kind, _foldable, _height),
     do: graph
 
-  defp update_fold_gutter_if_changed(graph, old_state, new_state) do
-    cond do
-      old_state.folds != new_state.folds ->
-        graph
-        |> rebuild_content_area(new_state)
-        |> rebuild_gutter_if_shown(new_state)
+  # The mark beside a decorated line's number, in the gutter's own column.
+  defp render_decoration_mark(
+         graph,
+         %State{decorations: %{marks: marks}} = state,
+         source_line,
+         :first,
+         y_pos
+       )
+       when is_map_key(marks, source_line) do
+    Primitives.text(graph, Map.fetch!(marks, source_line),
+      translate: {state.line_number_width - State.mark_column_width(state), y_pos},
+      fill: State.decoration_color(state, :mark),
+      font: state.font.name,
+      font_size: state.font.size,
+      id: {:decoration_mark, source_line}
+    )
+  end
 
-      old_state.fold_hover_line != new_state.fold_hover_line ->
-        rebuild_gutter_if_shown(graph, new_state)
+  defp render_decoration_mark(graph, _state, _source_line, _kind, _y_pos), do: graph
 
-      true ->
-        graph
+  # ===== ROW DECORATIONS =====
+  #
+  # Drawn under the selection, the search matches and the text, for the rows
+  # in the render window only:
+  #
+  #   1. one flat rectangle for each run of filler rows (hatching them cost
+  #      ~50 primitives a row, the whole measured price of decorations);
+  #   2. a full-width rectangle behind every display row of a `line_bg` line;
+  #   3. a stronger one over each `ranges` span, placed by the functions the
+  #      search matches use, so tabs and wrap breaks are honoured.
+  defp render_decorations(graph, %State{decorations: nil}), do: graph
+
+  defp render_decorations(graph, %State{decorations: decorations} = state) do
+    {display_lines, mapping} = projection(state)
+    {first, last} = State.visible_display_range(state, length(display_lines))
+    rows = mapping |> Enum.slice((first - 1)..(last - 1)//1) |> Enum.with_index(first)
+    # The rectangles scroll sideways with the text: as wide as it can go.
+    width = max(state.scroll.content_width, state.frame.size.width)
+
+    graph
+    |> render_filler_runs(state, rows, width)
+    |> render_line_backgrounds(state, rows, decorations.line_bg, width)
+    |> render_decoration_ranges(state, decorations.ranges, display_lines, mapping, first, last)
+  end
+
+  defp render_filler_runs(graph, state, rows, width) do
+    rows
+    |> Enum.chunk_by(fn {{_source, kind}, _row} -> kind == :filler end)
+    |> Enum.filter(&match?([{{_source, :filler}, _row} | _], &1))
+    |> Enum.reduce(graph, fn [{_entry, first_row} | _] = run, g ->
+      Primitives.rect(g, {width, length(run) * State.line_height(state)},
+        fill: State.decoration_color(state, :filler_bg),
+        translate: {0, row_top(state, first_row)},
+        id: {:decoration_filler, first_row}
+      )
+    end)
+  end
+
+  defp render_line_backgrounds(graph, state, rows, line_bg, width) do
+    for {{source, row_kind}, row} when row_kind != :filler and is_map_key(line_bg, source) <-
+          rows,
+        reduce: graph do
+      g ->
+        Primitives.rect(g, {width, State.line_height(state)},
+          fill: State.decoration_style(state, Map.fetch!(line_bg, source)).bg,
+          translate: {0, row_top(state, row)},
+          id: {:decoration_bg, row}
+        )
     end
+  end
+
+  defp render_decoration_ranges(graph, _state, ranges, _lines, _mapping, _first, _last)
+       when map_size(ranges) == 0,
+       do: graph
+
+  defp render_decoration_ranges(graph, state, ranges, display_lines, mapping, first, last) do
+    runs =
+      display_lines |> windowed_source_runs(mapping, first, last) |> Map.take(Map.keys(ranges))
+
+    texts = run_source_texts(state.lines, runs)
+
+    for {line, {first_row, segments, _summary}} <- runs,
+        source_text = Map.fetch!(texts, line),
+        rows = segment_rows(segments, source_text, first_row),
+        {{from, to, kind}, index} <- ranges |> Map.fetch!(line) |> Enum.with_index(),
+        {{x, width, row}, piece} <-
+          rows |> match_pieces(from, to - from, first, last, state) |> Enum.with_index(),
+        reduce: graph do
+      g ->
+        Primitives.rect(g, {max(1, width), State.line_height(state)},
+          fill: State.decoration_style(state, kind).strong,
+          translate: {10 + x, row_top(state, row)},
+          id: {:decoration_range, line, index, piece}
+        )
+    end
+  end
+
+  # A source line's segments with where each starts in it and the spaces that
+  # hang off its end, paired with their display rows: what `match_pieces/6`
+  # places a span of the line's text on.
+  defp segment_rows(segments, source_text, first_row) do
+    segments
+    |> segment_source_starts(source_text)
+    |> with_hanging_spaces(String.length(source_text))
+    |> Enum.with_index(first_row)
   end
 
   # Render the main text content area with full scrolling
@@ -453,6 +613,7 @@ defmodule ScenicWidgets.TextField.Renderer do
           fn inner_g ->
             inner_g
             |> render_semantic_content(state)
+            |> render_decorations(state)
             |> render_selection(state)
             |> render_search_matches(state)
             |> render_matching_braces(state, text_padding, line_height)
@@ -1156,11 +1317,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       {first_row, segments, _summary} = Map.fetch!(runs, line)
       source_text = Map.fetch!(texts, line)
 
-      rows =
-        segments
-        |> segment_source_starts(source_text)
-        |> with_hanging_spaces(String.length(source_text))
-        |> Enum.with_index(first_row)
+      rows = segment_rows(segments, source_text, first_row)
 
       Enum.reduce(line_matches, acc_graph, fn {{_line, col, match_text}, idx}, g ->
         color = if idx == current_idx, do: current_match_color, else: match_color
@@ -1240,6 +1397,10 @@ defmodule ScenicWidgets.TextField.Renderer do
       kind == :fold_summary ->
         {^source, start, segments, summary} = run
         run = {source, start, segments, [{row, text} | summary]}
+        collect_runs(texts, rest, row + 1, first, last, run, acc)
+
+      # In no line's run, but a row all the same.
+      kind == :filler ->
         collect_runs(texts, rest, row + 1, first, last, run, acc)
     end
   end
@@ -1496,23 +1657,6 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp update_gutter_scroll(graph, _old_state, _new_state), do: graph
 
-  # Update content scroll position (both directions)
-  # Scrolling far enough to change WHICH lines are visible means the drawn
-  # set is now wrong (only visible lines are rendered), so the content area
-  # must be rebuilt rather than merely translated.
-  # Scrolling past the buffered margin changes WHICH lines should be drawn,
-  # so the content area (and gutter) must be rebuilt, not merely translated.
-  # Within the margin a translate is enough — that is what the buffer is for.
-  defp update_content_scroll(graph, %State{} = old_state, %State{} = new_state) do
-    if visible_window_changed?(old_state, new_state) do
-      graph
-      |> rebuild_content_area(new_state)
-      |> rebuild_gutter_if_shown(new_state)
-    else
-      translate_content_scroll(graph, old_state, new_state)
-    end
-  end
-
   # Compare windows using scroll offset and frame geometry ONLY.
   #
   # Never call wrap_lines here: this runs on every render, and re-wrapping the
@@ -1571,88 +1715,29 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp rebuild_gutter(graph, %State{show_line_numbers: false}), do: graph
 
-  # Update text lines when content changes
-  # Must update both text content AND x-position due to explicit indent positioning
-  # Any change to the text rebuilds the content area (and the gutter, whose
-  # line numbers may have shifted) rather than modifying per-line primitives.
-  #
-  # The old path called Graph.modify on {:text_line, n} for every line. With
-  # only the VISIBLE lines rendered, primitives outside the window do not
-  # exist, and those modifies silently no-opped (they are rescued) — edits
-  # off-screen would not appear when scrolled to. A rebuild is correct by
-  # construction, and cheap precisely because rendering is virtualised: it
-  # draws a screenful, not a document.
-  defp update_lines_if_changed(
-         graph,
-         %State{lines: old_lines} = old_state,
-         %State{lines: new_lines} = new_state
-       )
-       when old_lines != new_lines do
-    old_display = wrap_lines(old_state)
-    new_display = wrap_lines(new_state)
+  # The text primitives in the rendered window, after an edit that kept the
+  # number of display rows (see lines_need_rebuild?/2). Lines outside the
+  # window have no primitive and need none: they are drawn from the current
+  # state when the window next moves.
+  defp update_lines_if_changed(graph, %State{lines: lines}, %State{lines: lines}), do: graph
 
-    if length(old_display) != length(new_display) do
-      # Line count changed: which lines are drawn shifts, so rebuild (also
-      # renumbers the gutter). Cheap because rendering is virtualised.
-      graph
-      |> rebuild_content_area(new_state)
-      |> rebuild_gutter_if_shown(new_state)
-    else
-      # Same number of lines: edit the primitives that exist, i.e. only the
-      # ones inside the rendered window. Rebuilding here instead would make
-      # every keystroke O(document) — typing into a long file could not keep
-      # up. Lines outside the window have no primitive and need none; they
-      # are rendered from current state whenever the window next moves.
-      #
-      # Highlighted rows are groups of runs, not one text primitive, so with
-      # highlighting on the (virtualised, screenful-sized) rebuild is the
-      # simple correct path.
-      if highlighting_active?(new_state) do
-        rebuild_content_area(graph, new_state)
-      else
-        {first, last} = State.visible_display_range(new_state, length(new_display))
-        update_visible_line_primitives(graph, new_state, new_display, first, last)
-      end
-    end
+  defp update_lines_if_changed(graph, _old_state, new_state) do
+    display_lines = wrap_lines(new_state)
+    {first, last} = State.visible_display_range(new_state, length(display_lines))
+    update_visible_line_primitives(graph, new_state, display_lines, first, last)
   end
-
-  defp update_lines_if_changed(graph, _old_state, _new_state), do: graph
 
   # The placeholder REPLACES the text primitives rather than sitting beside
-  # them, so appearing or disappearing changes which primitives exist — and
-  # the line-edit path above only modifies primitives it expects to be there.
-  # Typing the first character into an empty field kept its line count at one,
-  # took that path, and edited a {:text_line, 1} that had never been drawn:
-  # the placeholder stayed on screen and the text was invisible.
-  defp update_placeholder_if_changed(graph, old_state, new_state) do
-    if placeholder_visible?(old_state) == placeholder_visible?(new_state) do
-      graph
-    else
-      rebuild_content_area(graph, new_state)
-    end
-  end
-
+  # them, so appearing or disappearing changes which primitives exist, and
+  # needs a rebuild. Typing the first character into an empty field keeps its
+  # line count at one, and editing the {:text_line, 1} that had never been
+  # drawn left the placeholder on screen and the text invisible.
   defp placeholder_visible?(%State{} = state),
     do: placeholder_showing?(state, wrap_lines(state))
 
   defp highlighting_active?(%State{highlights: highlights, highlight_styles: styles}) do
     is_map(highlights) and map_size(highlights) > 0 and is_map(styles) and map_size(styles) > 0
   end
-
-  # New token spans (or a new style map) redraw the visible rows.
-  defp update_highlights_if_changed(graph, old_state, new_state) do
-    if old_state.highlights != new_state.highlights or
-         old_state.highlight_styles != new_state.highlight_styles do
-      rebuild_content_area(graph, new_state)
-    else
-      graph
-    end
-  end
-
-  defp rebuild_gutter_if_shown(graph, %State{show_line_numbers: true} = state),
-    do: rebuild_gutter(graph, state)
-
-  defp rebuild_gutter_if_shown(graph, _state), do: graph
 
   defp update_visible_line_primitives(graph, %State{} = state, display_lines, first, last) do
     # text_padding
@@ -1726,47 +1811,6 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp scroll_changed?(old, new) do
     old.offset_x != new.offset_x or old.offset_y != new.offset_y
   end
-
-  # Update line numbers when source line count changes
-  # Always rebuild gutter to ensure correct line number display, especially for wrapped lines
-  defp update_line_numbers_if_changed(
-         graph,
-         %State{lines: old_lines, show_line_numbers: true},
-         %State{lines: new_lines, show_line_numbers: true} = new_state
-       )
-       when length(old_lines) != length(new_lines) do
-    # Rebuild the gutter whenever source line count changes
-    # This ensures wrapped continuation lines don't incorrectly show line numbers
-    rebuild_gutter(graph, new_state)
-  end
-
-  defp update_line_numbers_if_changed(graph, _old_state, _new_state), do: graph
-
-  # Update selection highlight when selection changes
-  # Selection changes require rebuilding the content area since we can't
-  # dynamically add/remove primitives from nested groups
-  defp update_selection_if_changed(
-         graph,
-         %State{selection: old_sel},
-         %State{selection: new_sel} = new_state
-       )
-       when old_sel != new_sel do
-    rebuild_content_area(graph, new_state)
-  end
-
-  defp update_selection_if_changed(graph, _old_state, _new_state), do: graph
-
-  # Update search match highlighting when matches or current index changes
-  defp update_search_matches_if_changed(
-         graph,
-         %State{search_matches: old_matches, search_current_index: old_idx},
-         %State{search_matches: new_matches, search_current_index: new_idx} = new_state
-       )
-       when old_matches != new_matches or old_idx != new_idx do
-    rebuild_content_area(graph, new_state)
-  end
-
-  defp update_search_matches_if_changed(graph, _old_state, _new_state), do: graph
 
   defp update_matching_braces_if_changed(graph, old_state, new_state) do
     if old_state.cursor != new_state.cursor or old_state.lines != new_state.lines or
@@ -1850,32 +1894,6 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   defp update_cursor_if_changed(graph, _old_state, _new_state), do: graph
-
-  defp update_scrollbars_if_changed(
-         graph,
-         %State{scroll: old_scroll} = old_state,
-         %State{scroll: new_scroll} = new_state
-       ) do
-    alias Widgex.Scroll.ScrollState
-
-    # Check if scrollability changed (primitives may not exist)
-    old_scrollable_x = ScrollState.scrollable_x?(old_scroll)
-    new_scrollable_x = ScrollState.scrollable_x?(new_scroll)
-    old_scrollable_y = ScrollState.scrollable_y?(old_scroll)
-    new_scrollable_y = ScrollState.scrollable_y?(new_scroll)
-
-    scrollability_changed =
-      old_scrollable_x != new_scrollable_x or
-        old_scrollable_y != new_scrollable_y
-
-    if scrollability_changed do
-      # Scrollability changed - need to rebuild content area to create/remove scrollbar primitives
-      rebuild_content_area(graph, new_state)
-    else
-      # Update existing scrollbar thumb positions (keeping them at correct Y position)
-      update_scrollbar_thumbs(graph, old_scroll, new_scroll, new_state)
-    end
-  end
 
   defp semantic_metadata(%State{
          id: id,
@@ -2126,6 +2144,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   # the document.
   defp build_display_projection_with_memo(%State{} = state) do
     max_width = content_area_width(state)
+    after_last = length(state.lines) + 1
     layout_key = {state.wrap_mode, max_width, state.font, state.tab_width}
 
     previous =
@@ -2134,9 +2153,20 @@ defmodule ScenicWidgets.TextField.Renderer do
         _ -> %{}
       end
 
+    fill = Decorations.fill(state.decorations)
+
     {lines, mapping, memo} =
       Enum.reduce(visible_source_lines(state), {[], [], %{}}, fn
         {source_num, kind, text}, {line_acc, mapping_acc, memo_acc} ->
+          {line_acc, mapping_acc} =
+            case fill do
+              %{^source_num => rows} when kind == :first ->
+                push_filler(line_acc, mapping_acc, source_num, rows)
+
+              _ ->
+                {line_acc, mapping_acc}
+            end
+
           wrapped =
             case previous do
               %{^text => wrapped} -> wrapped
@@ -2147,7 +2177,22 @@ defmodule ScenicWidgets.TextField.Renderer do
            Map.put(memo_acc, text, wrapped)}
       end)
 
+    {lines, mapping} =
+      case fill do
+        %{^after_last => rows} ->
+          # Under the last line SHOWN: the last line may be inside a fold.
+          [{last_shown, _kind} | _] = mapping
+          push_filler(lines, mapping, last_shown, rows)
+
+        _ ->
+          {lines, mapping}
+      end
+
     {Enum.reverse(lines), Enum.reverse(mapping), {layout_key, memo}}
+  end
+
+  defp push_filler(lines, mapping, source, rows) do
+    {List.duplicate("", rows) ++ lines, List.duplicate({source, :filler}, rows) ++ mapping}
   end
 
   # One mapping entry per display row, `{source_line, kind}`:
@@ -2155,6 +2200,8 @@ defmodule ScenicWidgets.TextField.Renderer do
   #   :first         the row a source line starts on
   #   :wrap          a continuation of the row above
   #   :fold_summary  the "… N lines" row under a folded header
+  #   :filler        a blank row the decorations asked for, holding no text:
+  #                  before its line's first row, or after the last line
   #
   # Prepended in reverse, as the rows themselves are.
   defp map_rows([_first | rest], source, :first, acc),
@@ -2220,6 +2267,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   def display_to_source_cursor(%State{} = state, {display_row, display_col}) do
     {display_lines, mapping} = projection(state)
     row = display_row |> max(1) |> min(max(length(mapping), 1))
+    row = nearest_text_row(state, row)
     source_line = display_to_source_line(state, row)
     first_row = first_display_row(mapping, source_line) || row
 
@@ -2291,7 +2339,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     do: row_kind(state, display_row) == :fold_summary
 
   @doc """
-  What a display row is: `:first`, `:wrap` or `:fold_summary` (see
+  What a display row is: `:first`, `:wrap`, `:fold_summary` or `:filler` (see
   `map_rows/4`), or nil past either end of the document.
   """
   def row_kind(%State{} = state, display_row) when display_row >= 1 do
@@ -2304,6 +2352,22 @@ defmodule ScenicWidgets.TextField.Renderer do
   end
 
   def row_kind(%State{}, _display_row), do: nil
+
+  @doc """
+  The display row itself or, for a filler row, the nearest one that shows
+  text: the one below when two are as near.
+  """
+  def nearest_text_row(%State{} = state, display_row) do
+    if row_kind(state, display_row) == :filler do
+      {_display_lines, mapping} = projection(state)
+
+      for({{_source, kind}, row} when kind != :filler <- Enum.with_index(mapping, 1), do: row)
+      |> Enum.reverse()
+      |> Enum.min_by(&abs(&1 - display_row))
+    else
+      display_row
+    end
+  end
 
   @doc "The text drawn on one display row — what a click's X is measured against."
   def display_row_text(%State{} = state, display_row) do
