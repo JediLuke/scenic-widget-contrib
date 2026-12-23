@@ -2234,6 +2234,128 @@ defmodule ScenicWidgets.TextField.Reducer do
     |> State.maybe_update_gutter_width()
   end
 
+  # ===== ROW DECORATIONS =====
+
+  @doc """
+  A decoration payload from the host (`ScenicWidgets.TextField.Decorations`),
+  or nil for none. One that does not describe the text on show is refused and
+  kept to be tried again when the text changes: the set already held was
+  moved through every edit and is closer to right. A payload may name its
+  document with a `buffer_id`; then it must be the one shown.
+  """
+  def put_decorations(%State{} = state, nil),
+    do: show_decorations(%{state | late_decorations: nil}, nil)
+
+  def put_decorations(%State{} = state, payload) do
+    case fitting_decorations(payload, state) do
+      nil -> %{state | late_decorations: payload}
+      decorations -> show_decorations(%{state | late_decorations: nil}, decorations)
+    end
+  end
+
+  defp fitting_decorations(nil, _state), do: nil
+
+  defp fitting_decorations(payload, %State{} = state) do
+    decorations = Decorations.new(payload)
+
+    if describes_document?(payload, state.buffer_id) and
+         Decorations.fits?(decorations, state.lines),
+       do: decorations
+  end
+
+  # A field that was never told which document it shows cannot object.
+  defp describes_document?(_payload, nil), do: true
+  defp describes_document?(%{buffer_id: buffer_id}, shown), do: buffer_id == shown
+  defp describes_document?(_payload, _shown), do: true
+
+  defp show_decorations(%State{decorations: same} = state, same), do: state
+
+  defp show_decorations(%State{} = state, decorations) do
+    anchor = decoration_anchor(state)
+
+    %{state | decorations: decorations}
+    |> resize_mark_column(state)
+    |> update_scroll_content_size()
+    |> hold_anchor(anchor)
+  end
+
+  # Filler above the view would push the text under the reader's eyes down.
+  # What stays at its height is the caret's row while the caret is in use and
+  # in sight, else the row at the top of the view. An unfocused half of a
+  # scroll link holds nothing: its place is where the other half puts it.
+  defp decoration_anchor(%State{} = state) do
+    cond do
+      state.focused and State.cursor_on_screen?(state) ->
+        {state.cursor, display_row(state, state.cursor)}
+
+      state.scroll_link ->
+        :linked
+
+      true ->
+        top_row = trunc(state.scroll.offset_y / State.line_height(state)) + 1
+
+        cursor =
+          ScenicWidgets.TextField.Renderer.display_to_source_cursor(state, {top_row, 1})
+
+        {cursor, display_row(state, cursor)}
+    end
+  end
+
+  # Back to where the link wants it: there may have been no room before.
+  defp hold_anchor(%State{} = state, :linked), do: State.rest_on_link(state)
+
+  defp hold_anchor(%State{scroll: scroll} = state, {cursor, old_row}) do
+    moved = (display_row(state, cursor) - old_row) * State.line_height(state)
+    %{state | scroll: ScrollState.clamp(%{scroll | offset_y: scroll.offset_y + moved})}
+  end
+
+  defp display_row(state, cursor),
+    do: state |> ScenicWidgets.TextField.Renderer.source_to_display_cursor(cursor) |> elem(0)
+
+  @doc """
+  The decorations after the text went from `old_state`'s to `new_state`'s in an
+  edit: moved with their lines, or replaced by a payload that was waiting for
+  this text. The caller resizes the content.
+  """
+  def carry_decorations(%State{lines: lines}, %State{lines: lines} = new_state), do: new_state
+
+  def carry_decorations(%State{} = old_state, %State{} = new_state) do
+    case fitting_decorations(new_state.late_decorations, new_state) do
+      nil ->
+        moved =
+          Decorations.shift_after_edit(new_state.decorations, old_state.lines, new_state.lines)
+
+        resize_mark_column(%{new_state | decorations: moved}, old_state)
+
+      decorations ->
+        resize_mark_column(
+          %{new_state | decorations: decorations, late_decorations: nil},
+          old_state
+        )
+    end
+  end
+
+  @doc """
+  The decorations when another document is shown: a payload that was waiting
+  for it, or none. The caller resizes the content.
+  """
+  def switch_decorations(%State{} = old_state, %State{} = new_state) do
+    decorations = fitting_decorations(new_state.late_decorations, new_state)
+
+    resize_mark_column(
+      %{new_state | decorations: decorations, late_decorations: nil},
+      old_state
+    )
+  end
+
+  # The mark column comes and goes with the decorations, and takes its width
+  # from the text.
+  defp resize_mark_column(%State{decorations: new} = state, %State{decorations: old}) do
+    if is_nil(new) == is_nil(old),
+      do: state,
+      else: state |> State.recalculate_line_number_width() |> State.recalculate_scroll_viewport()
+  end
+
   # Nothing folded: every source line is visible. Skip the projection, which
   # scans the whole document for foldable lines.
   defp visible_source_texts(%State{} = state, lines) do

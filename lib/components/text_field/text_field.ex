@@ -234,7 +234,7 @@ defmodule ScenicWidgets.TextField do
 
     # Build the expensive folded/wrapped projection once. Wheel events reuse
     # it; document or layout changes invalidate it through its cache key.
-    state = Renderer.prepare_display_cache(state)
+    state = state |> hydrate_decorations(data) |> Renderer.prepare_display_cache()
 
     # A field created with its caret placed (a find bar re-created after a
     # zoom, its caret after the query) shows that caret: a long query was
@@ -261,6 +261,7 @@ defmodule ScenicWidgets.TextField do
     # An optional second store: token spans for the document being shown.
     # Retained values arrive on subscribe like any other source.
     if state.highlight_source, do: Scenic.PubSub.subscribe(state.highlight_source)
+    if state.decoration_source, do: Scenic.PubSub.subscribe(state.decoration_source)
 
     # Request input for direct mode or store_backed mode
     # Only request keyboard input if editable - otherwise just register for mouse/scroll
@@ -293,6 +294,29 @@ defmodule ScenicWidgets.TextField do
 
     {:ok, scene}
   end
+
+  # Decorations already published are there in the first frame, and the view
+  # opens on the line it was asked to with their filler counted.
+  defp hydrate_decorations(%State{decoration_source: nil} = state, _data), do: state
+
+  defp hydrate_decorations(%State{} = state, data) do
+    case Scenic.PubSub.fetch(state.decoration_source) do
+      {:ok, payload} ->
+        state |> Reducer.put_decorations(payload) |> scroll_to_first_visible_line(data)
+
+      {:error, :not_found} ->
+        state
+    end
+  end
+
+  defp scroll_to_first_visible_line(%State{} = state, %{first_visible_line: line})
+       when is_integer(line) do
+    {row, _col} = Renderer.source_to_display_cursor(state, {line, 1})
+    scroll = %{state.scroll | offset_y: (row - 1) * State.line_height(state)}
+    %{state | scroll: Widgex.Scroll.ScrollState.clamp(scroll)}
+  end
+
+  defp scroll_to_first_visible_line(state, _data), do: state
 
   # ===== INPUT HANDLING (Phase 2) =====
 
@@ -389,7 +413,13 @@ defmodule ScenicWidgets.TextField do
           display_line = max(1, div(max(trunc(local_y), 0), State.line_height(state)) + 1)
           source_line = Renderer.display_to_source_line(state, display_line)
 
-          case Reducer.process_action(state, {:toggle_fold, source_line}) do
+          # The gutter beside a filler row belongs to no line.
+          result =
+            if Renderer.row_kind(state, display_line) == :filler,
+              do: {:noop, state},
+              else: Reducer.process_action(state, {:toggle_fold, source_line})
+
+          case result do
             {:event, event, new_state} ->
               send_parent_event(scene, event)
               new_state = Reducer.update_scroll_content_size(new_state)
@@ -870,7 +900,10 @@ defmodule ScenicWidgets.TextField do
         local_y = y + state.scroll.offset_y
         display_line = max(1, div(max(trunc(local_y), 0), State.line_height(state)) + 1)
         source_line = Renderer.display_to_source_line(state, display_line)
-        if ScenicWidgets.TextField.Folding.foldable?(state.lines, source_line), do: source_line
+
+        if Renderer.row_kind(state, display_line) != :filler and
+             ScenicWidgets.TextField.Folding.foldable?(state.lines, source_line),
+           do: source_line
       end
 
     if hover_line == state.fold_hover_line do
@@ -976,6 +1009,20 @@ defmodule ScenicWidgets.TextField do
     {:noreply, assign(scene, state: State.set_overlay_open(scene.assigns.state, open?))}
   end
 
+  # Row decorations without a source: what `decoration_source` would publish.
+  def handle_put({:set_decorations, payload}, scene), do: put_decorations(scene, payload)
+
+  # The other half of a scroll link moved. Moves the view and tells nobody,
+  # which is what keeps two linked fields from answering each other.
+  def handle_put({:scroll_to, %{offset_x: _, offset_y: _} = offsets}, scene) do
+    state = scene.assigns.state
+    new_state = State.scroll_to(state, offsets)
+
+    if new_state.scroll == state.scroll,
+      do: {:noreply, assign(scene, state: new_state)},
+      else: update_scene(scene, state, new_state, :link)
+  end
+
   def handle_put({:update_settings, settings}, scene) when is_map(settings) do
     old_state = scene.assigns.state
 
@@ -1004,6 +1051,8 @@ defmodule ScenicWidgets.TextField do
           :overlay_open,
           :gutter_menu_theme,
           :highlight_styles,
+          :decoration_styles,
+          :scroll_link,
           :placeholder
         ],
         old_state,
@@ -1022,6 +1071,7 @@ defmodule ScenicWidgets.TextField do
     # region, so the gutter drew and the text did not.
     new_state =
       new_state
+      |> State.match_scroll_direction_to_wrap()
       |> State.recalculate_line_number_width()
       |> State.recalculate_scroll_viewport()
       |> Reducer.update_scroll_content_size()
@@ -1037,6 +1087,7 @@ defmodule ScenicWidgets.TextField do
       |> Map.put(:render_window, nil)
       |> State.advance_render_window()
 
+    new_state = settle_link(scene, old_state, new_state, :layout)
     graph = Renderer.initial_render(Scenic.Graph.build(), new_state)
 
     scene =
@@ -1157,6 +1208,14 @@ defmodule ScenicWidgets.TextField do
       {:noreply, scene}
     end
   end
+
+  # Decoration-source snapshots: ScenicWidgets.TextField.Decorations, or nil.
+  def handle_info(
+        {{Scenic.PubSub, :data}, {source, payload, _ts}},
+        %{assigns: %{state: %State{decoration_source: source}}} = scene
+      )
+      when source != nil,
+      do: put_decorations(scene, payload)
 
   def handle_info({{Scenic.PubSub, :data}, {source, buf_state, _ts}}, scene) do
     if source == scene.assigns.state.source do
@@ -1293,10 +1352,20 @@ defmodule ScenicWidgets.TextField do
       revealed? = revealed_folds != new_folds
       new_state = %{new_state | folds: revealed_folds}
 
+      # Decorations are kept by line number too. They move with an edit as the
+      # folds do, until the host has computed them for the new text; another
+      # document starts with none, or with ones that got here before it. A
+      # field that learns the id of the document it already shows (its first
+      # snapshot) has not switched.
+      new_state =
+        if buffer_switched? and state.buffer_id != nil,
+          do: Reducer.switch_decorations(state, %{new_state | buffer_id: incoming_uuid}),
+          else: Reducer.carry_decorations(state, new_state)
+
       # Update scroll content size when lines change (critical for horizontal scrolling)
       # This ensures the scroll state knows the actual content dimensions
       new_state =
-        if lines_changed? do
+        if lines_changed? or new_state.decorations != state.decorations do
           Reducer.update_scroll_content_size(new_state)
         else
           new_state
@@ -1397,7 +1466,7 @@ defmodule ScenicWidgets.TextField do
         end
 
       if folds_follow_edit? or revealed?, do: maybe_persist_view(state, new_state)
-      update_scene(scene, state, new_state)
+      update_scene(scene, state, new_state, if(buffer_switched?, do: :document, else: :user))
     else
       {:noreply, scene}
     end
@@ -1446,7 +1515,66 @@ defmodule ScenicWidgets.TextField do
 
   # ===== HELPER FUNCTIONS =====
 
-  defp update_scene(scene, old_state, new_state) do
+  defp put_decorations(scene, payload) do
+    state = scene.assigns.state
+    new_state = Reducer.put_decorations(state, payload)
+
+    if new_state.decorations == state.decorations,
+      do: {:noreply, assign(scene, state: new_state)},
+      else: update_scene(scene, state, new_state, :layout)
+  end
+
+  # Without a store the text changes here, by many roads that all lead to
+  # update_scene/4: the decorations follow it in one place. The reducer sized
+  # the content, and followed the caret, by where they were before.
+  defp carry_decorations(%State{lines: lines}, %State{lines: lines} = new_state), do: new_state
+  defp carry_decorations(_old, %State{input_mode: :store_backed} = new_state), do: new_state
+
+  defp carry_decorations(_old, %State{decorations: nil, late_decorations: nil} = new_state),
+    do: new_state
+
+  defp carry_decorations(old_state, new_state) do
+    old_state
+    |> Reducer.carry_decorations(new_state)
+    |> Reducer.update_scroll_content_size()
+    |> State.ensure_cursor_visible()
+  end
+
+  # Tell the other half of a scroll link where this field went. `cause` says
+  # who moved it:
+  #
+  #   :user      input, an edit, a jump the host asked for — reported
+  #   :layout    decorations or settings re-laid the rows out. Both halves
+  #              get those together, and if each reported they would trade
+  #              places: only the focused one, holding its caret still, does
+  #   :link      the other half did, by {:scroll_to, _} — never reported
+  #   :document  another document, at its own offsets — never reported, and
+  #              what the link last asked for was about the old one
+  defp settle_link(_scene, _old_state, new_state, :link), do: new_state
+
+  defp settle_link(_scene, _old_state, new_state, :document),
+    do: %{new_state | linked_scroll: nil}
+
+  defp settle_link(_scene, _old_state, %State{focused: false} = new_state, :layout),
+    do: new_state
+
+  defp settle_link(scene, %State{scroll: old}, %State{scroll: new} = new_state, _cause) do
+    if old.offset_x == new.offset_x and old.offset_y == new.offset_y do
+      new_state
+    else
+      new_state = State.leave_link(new_state, old)
+
+      if new_state.scroll_link,
+        do: send_parent_event(scene, {:scrolled, new_state.id, State.link_offsets(new_state)})
+
+      new_state
+    end
+  end
+
+  defp update_scene(scene, old_state, new_state, cause \\ :user) do
+    new_state = carry_decorations(old_state, new_state)
+    # Before drawing: the other half draws at the same time, not after.
+    new_state = settle_link(scene, old_state, new_state, cause)
     old_state = Renderer.prepare_display_cache(old_state)
 
     # Whatever moved the scroll (wheel, cursor-follow, a jump to a search

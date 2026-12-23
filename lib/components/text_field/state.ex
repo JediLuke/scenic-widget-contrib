@@ -201,9 +201,21 @@ defmodule ScenicWidgets.TextField.State do
     # that publishes them, the set on show (shifted through every edit), and
     # how each kind is drawn: %{kind => %{bg: color, strong: color}}, plus
     # :filler_bg and :mark, each a colour.
+    #
+    # `late_decorations` is the last payload refused for not describing the
+    # text shown. It and the text come from different sources, so it may have
+    # arrived first: it is tried again whenever the text changes.
     :decoration_source,
     :decorations,
+    :late_decorations,
     :decoration_styles,
+
+    # Linked scrolling. With `scroll_link` the field tells its parent about
+    # every scroll the user causes. `linked_scroll` is where the last
+    # {:scroll_to, _} asked to be, before clamping (nil: never asked): the
+    # other field may be longer or wider than this one is, or is yet.
+    :scroll_link,
+    :linked_scroll,
 
     # Search state
     # Current search string (nil = not searching)
@@ -278,12 +290,7 @@ defmodule ScenicWidgets.TextField.State do
     # Determine scroll direction based on wrap mode:
     # - :word or :char wrap → vertical only (content wraps horizontally)
     # - :none → both directions (no wrapping, need horizontal scroll)
-    scroll_direction =
-      case wrap_mode do
-        :none -> :both
-        # :word or :char
-        _ -> :vertical
-      end
+    scroll_direction = scroll_direction(wrap_mode)
 
     # Calculate initial content size
     # For wrapped modes, content_height depends on display line count, not source line count
@@ -392,7 +399,12 @@ defmodule ScenicWidgets.TextField.State do
       # Row decorations
       decoration_source: Map.get(data, :decoration_source),
       decorations: nil,
+      late_decorations: nil,
       decoration_styles: Map.get(data, :decoration_styles, %{}),
+
+      # Linked scrolling
+      scroll_link: Map.get(data, :scroll_link, false),
+      linked_scroll: nil,
 
       # Search state
       search_query: nil,
@@ -954,6 +966,17 @@ defmodule ScenicWidgets.TextField.State do
   end
 
   @doc """
+  Unwrapped text scrolls sideways, wrapped text does not: `new/1` sets the
+  scroll's direction so, and so must a wrap mode changed in place. Without it
+  the wheel and the scrollbar stayed dead sideways after wrap was turned off.
+  """
+  def match_scroll_direction_to_wrap(%__MODULE__{} = state),
+    do: %{state | scroll: %{state.scroll | direction: scroll_direction(state.wrap_mode)}}
+
+  defp scroll_direction(:none), do: :both
+  defp scroll_direction(_wrap), do: :vertical
+
+  @doc """
   Recompute the gutter width from current state (line count / font / whether
   line numbers are shown). Used when settings are applied in place.
   """
@@ -1499,6 +1522,42 @@ defmodule ScenicWidgets.TextField.State do
     delta_x = char_count * char_width
     scroll(state, {delta_x, 0})
   end
+
+  # ===== LINKED SCROLLING =====
+
+  @doc "The view where a scroll link asks it to be, as near as the content allows."
+  def scroll_to(%__MODULE__{} = state, %{offset_x: x, offset_y: y}),
+    do: rest_on_link(%{state | linked_scroll: %{offset_x: x, offset_y: y}})
+
+  @doc "Back to where the link last asked for, now that the content's size has changed."
+  def rest_on_link(%__MODULE__{linked_scroll: nil} = state), do: state
+
+  def rest_on_link(%__MODULE__{linked_scroll: linked, scroll: scroll} = state),
+    do: %{state | scroll: scroll |> Map.merge(linked) |> Widgex.Scroll.ScrollState.clamp()}
+
+  @doc """
+  After this field scrolled itself from `old_scroll`: the axis that moved is
+  where it is now, the other stays where the link wants it. A field too narrow
+  to follow its peer sideways must not pull the peer back when it is scrolled
+  down.
+  """
+  def leave_link(%__MODULE__{linked_scroll: nil} = state, _old_scroll), do: state
+
+  def leave_link(%__MODULE__{linked_scroll: linked, scroll: scroll} = state, old_scroll) do
+    moved =
+      for axis <- [:offset_x, :offset_y],
+          Map.fetch!(scroll, axis) != Map.fetch!(old_scroll, axis),
+          into: %{},
+          do: {axis, Map.fetch!(scroll, axis)}
+
+    %{state | linked_scroll: Map.merge(linked, moved)}
+  end
+
+  @doc "The offsets a scroll link shares: this field's own, unless the link wants others."
+  def link_offsets(%__MODULE__{linked_scroll: nil, scroll: scroll}),
+    do: Map.take(scroll, [:offset_x, :offset_y])
+
+  def link_offsets(%__MODULE__{linked_scroll: linked}), do: linked
 
   # ===== SCROLLBAR HIT TESTING =====
 
