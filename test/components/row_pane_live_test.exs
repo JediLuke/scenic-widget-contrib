@@ -335,6 +335,19 @@ defmodule ScenicWidgets.RowPaneLiveTest do
     assert List.last(events()) == {:row_pane, :filter_changed, "abc"}
   end
 
+  test "a row lit by the pointer goes out when the pointer leaves the pane" do
+    ctx = start(model(rows(1..5)))
+    {x, y} = @pin
+    below_header = y + State.header_height(state(ctx)) + 5
+    send_input(ctx, {:cursor_pos, {x + 50, below_header}})
+    assert {:row, 0, nil} = state(ctx).hovered
+    # As the viewport of the local Scenic says it; the one this repository is
+    # tested against does not track the pointer.
+    leave = {:cursor_leave, {700, 10}}
+    send(ctx.pane, {:_input, leave, leave, :row_pane_background})
+    assert state(ctx).hovered == nil
+  end
+
   test "the wheel scrolls over the pane and nowhere else" do
     ctx = start(model(rows(1..100)))
     {x, y} = @pin

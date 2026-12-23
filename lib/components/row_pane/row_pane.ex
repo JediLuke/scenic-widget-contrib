@@ -260,6 +260,10 @@ defmodule ScenicWidgets.RowPane do
   def handle_input({:cursor_pos, at}, id, scene) when id in [nil, :row_pane_background],
     do: {:noreply, redraw(scene, Reducer.hover(scene.assigns.state, at))}
 
+  # The pointer went to something that is not the pane, which gets no more moves.
+  def handle_input({:cursor_leave, _at}, :row_pane_background, scene),
+    do: {:noreply, redraw(scene, %{scene.assigns.state | hovered: nil})}
+
   def handle_input({:cursor_button, {:btn_left, 1, mods, at}}, :row_pane_background, scene),
     do: {:noreply, click(scene, State.hit_test(scene.assigns.state, at), {mods, at})}
 

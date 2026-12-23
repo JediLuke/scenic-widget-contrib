@@ -220,7 +220,7 @@ exist without being given; any other tone that is missing crashes the pane.
 | `:focus` | |
 | `{:focus, :rows \| :filter}` | focus, saying where the keys go |
 | `:blur` | |
-| `:clear_hover` | the pointer has left the pane; Scenic does not tell it |
+| `:clear_hover` | the pointer has left the pane, and the Scenic in use does not say so (`:cursor_leave`) |
 
 The pane keeps its own scroll, cursor, focus and filter text through all of
 them. A row is scrolled to when `selected_id` changes, or when it first arrives
