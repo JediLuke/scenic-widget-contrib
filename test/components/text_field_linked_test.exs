@@ -398,4 +398,107 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
       assert x > 0
     end
   end
+
+  describe "read_only" do
+    @edits [
+      {:codepoint, {"x", []}},
+      {:key, {:key_enter, 1, []}},
+      {:key, {:key_backspace, 1, []}},
+      {:key, {:key_delete, 1, []}},
+      {:key, {:key_x, 1, [:ctrl]}},
+      {:key, {:key_v, 1, [:ctrl]}},
+      {:key, {:key_s, 1, [:ctrl]}},
+      {:key, {:key_h, 1, [:ctrl]}}
+    ]
+
+    # Direct mode ignores Tab, and has nothing to undo.
+    @store_edits [
+      {:key, {:key_tab, 1, []}},
+      {:key, {:key_tab, 1, [:shift]}},
+      {:key, {:key_z, 1, [:ctrl]}},
+      {:key, {:key_z, 1, [:ctrl, :shift]}},
+      {:key, {:key_y, 1, [:ctrl]}}
+    ]
+
+    test "a field with its own text keeps it, and says each time it refused" do
+      pair = start_pair(%{read_only: true, initial_cursor: {2, 3}})
+      put(pair.left, :focus)
+      Process.sleep(100)
+      settle(pair)
+      events()
+      before = state(pair.left)
+      key(pair.left, :key_right, [:shift])
+
+      for edit <- @edits do
+        input(pair.left, edit)
+        settle(pair)
+        assert events() == [{:read_only_edit_attempt, :left}], "for #{inspect(edit)}"
+      end
+
+      assert state(pair.left).lines == before.lines
+      assert state(pair.left).focused
+      # The selection made first is still there to copy.
+      assert state(pair.left).selection == {{2, 3}, {2, 4}}
+      key(pair.left, :key_down)
+      assert {3, _col} = state(pair.left).cursor
+    end
+
+    test "no edit reaches the store, and everything else does" do
+      source = :"text_#{System.unique_integer([:positive])}"
+      {:ok, store} = Store.start_link([source])
+      lines = Enum.map(1..50, &"line #{&1}")
+      snapshot = %{uuid: "a", data: lines, cursor: %{line: 2, col: 1}, selection: nil}
+      :ok = Store.publish(store, source, snapshot)
+      :sys.get_state(Scenic.PubSub)
+
+      pair =
+        start_pair(%{
+          read_only: true,
+          focused: true,
+          input_mode: :store_backed,
+          source: source,
+          dispatch: store
+        })
+
+      for edit <- @edits ++ @store_edits do
+        input(pair.left, edit)
+        settle(pair)
+        assert events() == [{:read_only_edit_attempt, :left}], "for #{inspect(edit)}"
+      end
+
+      :sys.get_state(store)
+      refute_received {:store, {:action, _}}
+
+      for {input, action} <- [
+            {{:key, {:key_left, 1, []}}, {:move_cursor, :left, 1}},
+            {{:key, {:key_right, 1, [:shift]}}, {:select_text, :right, 1}},
+            {{:key, {:key_pagedown, 1, []}}, {:move_cursor, :down, 20}},
+            {{:key, {:key_end, 1, [:shift]}}, {:select_to, :line_end}},
+            {{:key, {:key_a, 1, [:ctrl]}}, :select_all},
+            {{:key, {:key_c, 1, [:ctrl]}}, {:copy, :selection}},
+            {{:key, {:key_f3, 1, []}}, :find_next},
+            {{:cursor_button, {:btn_left, 1, [], {64, 30}}}, {:set_cursor, {2, 1}}},
+            {{:cursor_pos, {112, 30}}, {:select_range, {2, 1}, {2, 5}}}
+          ] do
+        input(pair.left, input)
+        assert_receive {:store, {:action, [^action]}}
+      end
+
+      input(pair.left, {:key, {:key_f, 1, [:ctrl]}})
+      input(pair.left, {:key, {:key_g, 1, [:ctrl]}})
+      settle(pair)
+      assert events() == [{:find_requested, :left}, {:goto_line_requested, :left}]
+    end
+
+    test "it can be turned on and off in place" do
+      pair = start_pair(%{focused: true})
+      Process.sleep(100)
+      put(pair.left, {:update_settings, %{read_only: true}})
+      input(pair.left, {:codepoint, {"x", []}})
+      assert hd(state(pair.left).lines) =~ ~r/^line 1 /
+      put(pair.left, {:update_settings, %{read_only: false}})
+      input(pair.left, {:codepoint, {"x", []}})
+      assert hd(state(pair.left).lines) =~ ~r/^xline 1 /
+    end
+  end
 end

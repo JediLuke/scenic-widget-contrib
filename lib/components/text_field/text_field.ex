@@ -109,6 +109,47 @@ defmodule ScenicWidgets.TextField do
   nothing about how the store is implemented. The reference implementation is
   quillex's per-buffer store process.
 
+  ## Not editable, and read-only
+
+  - `editable: false` — a picture of text. The field asks for no keyboard
+    input and takes no focus, so there is no caret, no keyboard selection, no
+    copy and no find.
+  - `read_only: true` — a document that may not be changed. The field takes
+    focus like any other and keeps the caret, navigation, selection by mouse
+    and keyboard, copy, find and go to line. Input that would edit, save or
+    replace is dropped where it would become an action (an allowlist,
+    `Reducer.read_only_allows?/1`), so none reaches the store, and the parent
+    is told with `{:read_only_edit_attempt, id}`.
+
+  `read_only` filters the field's own input only. Actions the host sends with
+  `{:action, action}` go through: a store that must not change should refuse
+  them itself.
+
+  ## Row decorations
+
+  A host can have rows drawn around the text (blank filler rows, line
+  backgrounds, stronger spans within a line, a character in the gutter), for
+  a side-by-side comparison, say:
+
+  - `decoration_source` — a Scenic.PubSub source publishing payloads
+    (`ScenicWidgets.TextField.Decorations`), or nil for none. The same payload
+    can be sent with the put `{:set_decorations, payload | nil}`.
+  - `decoration_styles` — `%{kind => %{bg: color, strong: color}}`, plus
+    `:filler_bg` and `:mark`, each a colour. Greys where nothing is given.
+
+  Filler rows carry no line number, cannot hold the caret and are stepped
+  over by Up and Down. Marks are drawn in a gutter column of their own, right
+  of the line numbers, which is there only while there are decorations and
+  only when `show_line_numbers` is on.
+
+  ## Linked scrolling
+
+  With `scroll_link: true` the field sends its parent
+  `{:scrolled, id, %{offset_x: x, offset_y: y}}` whenever the user scrolls it,
+  by whatever means. The put `{:scroll_to, %{offset_x: x, offset_y: y}}` moves
+  the view and is never reported, so a parent that passes each field's
+  offsets to the other cannot set them off against each other.
+
   ## Line Modes
 
   - `:multi_line` (default) - Enter key inserts newline
@@ -146,6 +187,8 @@ defmodule ScenicWidgets.TextField do
   - `{:enter_pressed, id, text}` - Enter pressed (single-line mode only)
   - `{:escape_pressed, id}` - Escape pressed
   - `{:save_requested, id, text}` - Ctrl+S pressed
+  - `{:read_only_edit_attempt, id}` - an editing key in a `read_only` field
+  - `{:scrolled, id, %{offset_x: x, offset_y: y}}` - the user scrolled (`scroll_link` only)
   """
 
   use Scenic.Component, has_children: false
@@ -618,6 +661,21 @@ defmodule ScenicWidgets.TextField do
 
     action = Reducer.input_to_buffer_action(state, input)
 
+    if state.read_only and not Reducer.read_only_allows?(action),
+      do: refuse_edit(scene),
+      else: perform_store_backed_action(action, scene)
+  end
+
+  # The one place a read-only field turns input away: the host may want to say
+  # why nothing happened.
+  defp refuse_edit(scene) do
+    send_parent_event(scene, {:read_only_edit_attempt, scene.assigns.state.id})
+    {:noreply, scene}
+  end
+
+  defp perform_store_backed_action(action, scene) do
+    state = scene.assigns.state
+
     case action do
       nil ->
         # No action to send (e.g., unhandled key)
@@ -710,7 +768,17 @@ defmodule ScenicWidgets.TextField do
   defp handle_direct_mode_input(input, scene) do
     state = scene.assigns.state
 
-    case Reducer.process_input(state, input) do
+    result = Reducer.process_input(state, input)
+
+    if state.read_only and not Reducer.read_only_allows?(state, result),
+      do: refuse_edit(scene),
+      else: take_direct_result(result, scene)
+  end
+
+  defp take_direct_result(result, scene) do
+    state = scene.assigns.state
+
+    case result do
       {:noop, ^state} ->
         {:noreply, scene}
 
@@ -993,7 +1061,8 @@ defmodule ScenicWidgets.TextField do
   lost. (Symptom: a character vanishes if you type while toggling a setting.)
 
   Recognised keys include line numbers, matching braces, current-line/current-column
-  highlights, wrapping, tab width, frame, colors, and font. Unknown keys are ignored.
+  highlights, wrapping, tab width, frame, colors, font, `highlight_styles`,
+  `decoration_styles`, `scroll_link` and `read_only`. Unknown keys are ignored.
   """
   @doc """
   Set the "an overlay owns the pointer" flag.
@@ -1053,6 +1122,7 @@ defmodule ScenicWidgets.TextField do
           :highlight_styles,
           :decoration_styles,
           :scroll_link,
+          :read_only,
           :placeholder
         ],
         old_state,

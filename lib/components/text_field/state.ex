@@ -82,6 +82,9 @@ defmodule ScenicWidgets.TextField.State do
     # Interaction
     # Boolean (allow editing)
     :editable,
+    # Keeps focus, the caret, selection, copy and find, and refuses edits.
+    # Not `editable: false`, which gives up the keyboard altogether.
+    :read_only,
     # Boolean (allow text selection)
     :selectable,
 
@@ -341,6 +344,7 @@ defmodule ScenicWidgets.TextField.State do
 
       # Interaction
       editable: Map.get(data, :editable, true),
+      read_only: Map.get(data, :read_only, false),
       selectable: Map.get(data, :selectable, true),
 
       # Text Wrapping & Scrolling

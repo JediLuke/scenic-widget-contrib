@@ -1357,6 +1357,55 @@ defmodule ScenicWidgets.TextField.Reducer do
     nil
   end
 
+  @doc """
+  May a read-only field act on this result of `input_to_buffer_action/2`? A
+  list of what may, not of what may not: a new editing action is refused until
+  someone decides it is harmless.
+  """
+  def read_only_allows?(nil), do: true
+
+  def read_only_allows?(action) when is_atom(action),
+    do: action in [:select_all, :clear_selection, :find_next, :find_prev, :clear_search]
+
+  def read_only_allows?(action) when is_tuple(action) do
+    elem(action, 0) in [
+      :local_update,
+      :click_move_cursor,
+      :drag_select,
+      :double_click_select,
+      :display_move,
+      :move_cursor,
+      :set_cursor,
+      :select_text,
+      :select_to,
+      :select_range,
+      :copy,
+      :clipboard_copy,
+      :search,
+      :find_requested,
+      :goto_line_requested
+    ]
+  end
+
+  @doc """
+  The same for a field that holds its own text: may it take on this result of
+  `process_input/2`? Here "would it change the text" has an exact answer. A
+  paste changes it only later, and saving or replacing is the host's to do, so
+  those are named.
+  """
+  def read_only_allows?(_state, {:event, event, _new_state})
+      when elem(event, 0) in [
+             :clipboard_paste_requested,
+             :save_requested,
+             :replace_mode_requested
+           ],
+      do: false
+
+  def read_only_allows?(%State{lines: lines}, {:event, _event, new_state}),
+    do: new_state.lines == lines
+
+  def read_only_allows?(%State{lines: lines}, {:noop, new_state}), do: new_state.lines == lines
+
   defp vertical_buffer_action(state, step, direction, shift?) do
     if display_equals_source?(state) do
       if shift?,
