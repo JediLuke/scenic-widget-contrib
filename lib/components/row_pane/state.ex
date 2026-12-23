@@ -286,7 +286,8 @@ defmodule ScenicWidgets.RowPane.State do
   @doc """
   The header's rectangles, in the pane's own coordinates. Each is
   `%{id:, x:, y:, w:, h:}` with whatever it was described by; ids are
-  `:close`, `:filter`, `{:line, index}` and `{:button, id}`.
+  `:close`, `:filter`, `{:line, index}` and `{:button, id}`. A line in parts has
+  one for each, `{:line, {index, part}}`.
   """
   def header_widgets(%__MODULE__{header: header, theme: theme, frame: frame} = state) do
     pad = theme.padding
@@ -299,24 +300,50 @@ defmodule ScenicWidgets.RowPane.State do
         else: []
 
     lines =
-      for {line, i} <- Enum.with_index(header.lines) do
-        room = if i == 0 and header.close?, do: right - size - @gap - pad, else: right - pad
-        font_size = if i == 0, do: theme.font_size, else: theme.small_font_size
-        text = clip(line.text, room, advance_px(state, font_size))
-
-        %{
-          id: {:line, i},
-          line: line,
-          text: text,
-          font_size: font_size,
-          x: pad,
-          y: pad + i * theme.row_height,
-          w: text_width(state, text, font_size),
-          h: theme.row_height
-        }
-      end
+      for {line, i} <- Enum.with_index(header.lines),
+          room = if(i == 0 and header.close?, do: right - size - @gap - pad, else: right - pad),
+          font_size = if(i == 0, do: theme.font_size, else: theme.small_font_size),
+          widget <- line_widgets(state, line, i, room, font_size),
+          do: widget
 
     close ++ lines ++ controls(state, right)
+  end
+
+  # Each part of a line starts where the one before it ends, and what there is
+  # no room for is left out.
+  defp line_widgets(state, %{parts: parts, tone: tone}, i, room, font_size) do
+    {widgets, _x} =
+      parts
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(0, fn {{text, id}, part}, x ->
+        if room - x < advance_px(state, font_size) do
+          {[], room}
+        else
+          line = %{text: text, tone: tone, id: id}
+          widget = line_widget(state, {:line, {i, part}}, line, i, {x, room - x}, font_size)
+          {[widget], x + widget.w}
+        end
+      end)
+
+    widgets
+  end
+
+  defp line_widgets(state, line, i, room, font_size),
+    do: [line_widget(state, {:line, i}, line, i, {0, room}, font_size)]
+
+  defp line_widget(%{theme: theme} = state, id, line, i, {x, room}, font_size) do
+    text = clip(line.text, room, advance_px(state, font_size))
+
+    %{
+      id: id,
+      line: line,
+      text: text,
+      font_size: font_size,
+      x: theme.padding + x,
+      y: theme.padding + i * theme.row_height,
+      w: text_width(state, text, font_size),
+      h: theme.row_height
+    }
   end
 
   defp controls(%__MODULE__{header: header, theme: theme} = state, right) do

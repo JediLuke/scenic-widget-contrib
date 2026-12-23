@@ -243,6 +243,35 @@ defmodule ScenicWidgets.RowPaneTest do
       assert "More" in texts(Reducer.hover(state, {button.x + 2, button.y + 2}))
     end
 
+    test "a line in parts is one line, and each part with an id answers for itself" do
+      line = %{
+        text: "ours  vs  theirs",
+        tone: :text,
+        id: nil,
+        parts: [{"ours", :ours}, {"  vs  ", nil}, {"theirs", :theirs}]
+      }
+
+      header = %{bare() | lines: [line]}
+      state = pane(model(rows(1..3), %{header: header}))
+      parts = State.header_widgets(state)
+      assert Enum.map(parts, & &1.text) == ["ours", "  vs  ", "theirs"]
+      assert [%{y: y}, %{y: y}, %{y: y}] = parts
+
+      for {w, events} <- Enum.zip(parts, [[{:header, :ours}], [], [{:header, :theirs}]]),
+          do: assert({_state, ^events} = click(state, {w.x + w.w / 2, w.y + w.h / 2}))
+
+      # A text's leading spaces are not drawn, so "vs" is put where it belongs.
+      [_ours, versus, _theirs] = parts
+      vs = Enum.find(prims(Renderer.render(state)), &(&1.data == "vs  "))
+      assert elem(vs.transforms.translate, 0) == versus.x + versus.w / 3
+
+      # What there is no room for is cut off, or left out.
+      frame = Frame.new(%{pin: {0, 0}, size: {125, 400}})
+      narrow = State.header_widgets(pane(model([], %{header: header}), %{frame: frame}))
+      assert List.last(narrow).text =~ "…"
+      assert Enum.all?(narrow, &(&1.x + &1.w <= 125))
+    end
+
     test "nothing in the header overlaps, in a narrow pane or a wide one" do
       for width <- [160, 300, 900] do
         frame = Frame.new(%{pin: {0, 0}, size: {width, 400}})

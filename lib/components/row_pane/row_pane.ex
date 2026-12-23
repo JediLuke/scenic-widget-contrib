@@ -32,6 +32,7 @@ defmodule ScenicWidgets.RowPane do
         busy?: false,                       # true: rows are out of date, and faded
         header: %{
           lines: [%{text: "Title", tone: :text, id: nil}],   # with an id: clickable
+                 # `parts: [{"one", :a}, {" and ", nil}]` too: each with an id of its own
           close?: true,
           filter: nil | %{placeholder: "filter…"},
           buttons: [%{id: :tree, glyph: "≡", tooltip: "Show as a tree", active?: false}]

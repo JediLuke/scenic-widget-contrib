@@ -173,12 +173,16 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
   defp render_widget(graph, %{id: {:line, _}, line: line} = w, %State{theme: theme} = state) do
     colour = tone(state, line.tone)
+    # A text's leading spaces are not drawn: it starts after them instead.
+    text = String.trim_leading(w.text)
+    length = String.length(w.text)
+    indent = if length > 0, do: w.w * (length - String.length(text)) / length, else: 0
 
     graph
-    |> Primitives.text(w.text,
+    |> Primitives.text(text,
       font_size: w.font_size,
       fill: colour,
-      translate: {w.x, w.y + baseline(theme.row_height, w.font_size)}
+      translate: {w.x + indent, w.y + baseline(theme.row_height, w.font_size)}
     )
     |> then(fn g ->
       if line.id != nil and state.hovered == {:header, line.id} do
