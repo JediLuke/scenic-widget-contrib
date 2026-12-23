@@ -13,6 +13,7 @@ defmodule ScenicWidgets.SideNav.State do
   use Widgex.Scrollable, direction: :both
 
   alias ScenicWidgets.SideNav.Item
+  alias Widgex.Scroll.ScrollState
 
   # The horizontal bar occupies 16px (12px bar + 2px padding on each side).
   # Keep a little breathing room so the final row never shares its hit strip.
@@ -153,7 +154,7 @@ defmodule ScenicWidgets.SideNav.State do
       frame: data.frame,
       tree: tree,
       active_id: Map.get(data, :active_id),
-      selected_ids: MapSet.new(Map.get(data, :selected_ids, [])),
+      selected_ids: data |> Map.get(:selected_ids, []) |> MapSet.new(),
       selection_anchor: nil,
       context_menu: nil,
       drag_source: nil,
@@ -174,16 +175,40 @@ defmodule ScenicWidgets.SideNav.State do
       focused_id: Map.get(data, :focused_id),
       expanded: initial_expanded,
       scroll:
-        init_scroll(data.frame,
+        data.frame
+        |> init_scroll(
           content_width: content_width,
           content_height: content_height,
           initially_visible: true
-        ),
+        )
+        |> scrolled_to(Map.get(data, :scroll_offset, {0, 0})),
       theme: theme,
       item_bounds: item_bounds,
       scrollbar_drag: nil,
       scrollbar_drag_start: nil,
       scrollbar_drag_offset: nil
+    }
+  end
+
+  # As far as the tree still reaches: it may have become shorter.
+  defp scrolled_to(scroll, {x, y}) do
+    %{
+      scroll
+      | offset_x: min(x, ScrollState.max_offset_x(scroll)),
+        offset_y: min(y, ScrollState.max_offset_y(scroll))
+    }
+  end
+
+  @doc """
+  What the user has done to the tree, as the init params that start another
+  SideNav where this one is. For a host that takes the pane away for a while.
+  """
+  def snapshot(%__MODULE__{} = state) do
+    %{
+      expanded: state.expanded,
+      selected_ids: MapSet.to_list(state.selected_ids),
+      focused_id: state.focused_id,
+      scroll_offset: {state.scroll.offset_x, state.scroll.offset_y}
     }
   end
 

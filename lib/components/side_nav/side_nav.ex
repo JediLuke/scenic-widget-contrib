@@ -293,6 +293,10 @@ defmodule ScenicWidgets.SideNav do
     {:noreply, scene}
   end
 
+  @doc "`Scenic.Scene.fetch_child/2`: see `State.snapshot/1`."
+  def handle_fetch(_from, scene),
+    do: {:reply, {:ok, State.snapshot(scene.assigns.state)}, scene}
+
   # The focus ring is drawn only while the tree has the keyboard (QA B-220).
   defp set_focused(scene, focused) do
     state = scene.assigns.state

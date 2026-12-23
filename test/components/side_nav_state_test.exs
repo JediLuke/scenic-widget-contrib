@@ -191,4 +191,28 @@ defmodule ScenicWidgets.SideNav.StateTest do
     refute MapSet.member?(closed.expanded, "dir")
     assert closed.selected_ids == MapSet.new(["dir"])
   end
+
+  test "a snapshot starts another tree where this one is" do
+    children = for i <- 1..30, do: %Item{id: "f#{i}", title: "f#{i}", type: :page}
+    tree = [%Item{id: "dir", title: "dir", type: :group, children: children}]
+    data = %{frame: Frame.new(pin: {0, 0}, size: {200, 100}), tree: tree}
+
+    state = State.new(data) |> State.toggle_expanded("dir")
+    state = %{state | focused_id: "f3", selected_ids: MapSet.new(["f3"])}
+    state = put_in(state.scroll.offset_y, 140)
+
+    again = State.new(Map.merge(data, State.snapshot(state)))
+    assert State.snapshot(again) == State.snapshot(state)
+    assert again.item_bounds == state.item_bounds
+  end
+
+  test "a snapshot of a tree that has since become short is scrolled as far as it goes" do
+    data = %{
+      frame: Frame.new(pin: {0, 0}, size: {200, 100}),
+      tree: [%Item{id: "a", title: "a", type: :page}],
+      scroll_offset: {0, 500}
+    }
+
+    assert State.new(data).scroll.offset_y == 0
+  end
 end
