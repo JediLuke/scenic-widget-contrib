@@ -277,6 +277,41 @@ defmodule ScenicWidgets.IconMenu.Renderer do
     )
   end
 
+  # A branch: two nodes on a line, and a third that leaves it to the right.
+  defp render_icon(graph, :vcs, id, color, _theme, width, height) do
+    x = width / 2 - 5
+    y = height / 2
+    r = 2.6
+
+    graph
+    |> Primitives.line({{x, y - 7 + r}, {x, y + 7 - r}},
+      id: {:icon_text, id},
+      stroke: {2, color}
+    )
+    |> Primitives.path(
+      [
+        :begin,
+        {:move_to, x + 10, y - 4 + r},
+        {:bezier_to, x + 10, y + 3, x, y - 1, x, y + 7 - r}
+      ],
+      id: {:icon_text, id},
+      stroke: {2, color},
+      fill: :clear,
+      cap: :round
+    )
+    |> then(fn g ->
+      for {cx, cy} <- [{x, y - 7}, {x, y + 7}, {x + 10, y - 4}], reduce: g do
+        g ->
+          Primitives.circle(g, r,
+            id: {:icon_text, id},
+            stroke: {2, color},
+            fill: :clear,
+            translate: {cx, cy}
+          )
+      end
+    end)
+  end
+
   defp render_icon(graph, icon, id, color, theme, width, height) do
     label = if is_atom(icon), do: icon |> Atom.to_string() |> String.first(), else: icon
 
