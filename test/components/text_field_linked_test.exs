@@ -414,6 +414,218 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     assert offsets(pair.left) == {0, before + 3 * State.line_height(state(pair.left))}
   end
 
+  # A store-backed field and what it needs, showing `lines` as document "a".
+  defp stored_field(lines, extra \\ %{}) do
+    [text_source, deco_source] =
+      for name <- ["text", "deco"], do: :"#{name}_#{System.unique_integer([:positive])}"
+
+    {:ok, store} = Store.start_link([text_source, deco_source])
+
+    show = fn uuid, lines, more ->
+      snapshot = %{uuid: uuid, data: lines, cursor: %{line: 1, col: 1}, selection: nil}
+      :ok = Store.publish(store, text_source, Map.merge(snapshot, more))
+      :sys.get_state(Scenic.PubSub)
+    end
+
+    show.("a", lines, %{})
+
+    pair =
+      start_pair(
+        Map.merge(
+          %{
+            input_mode: :store_backed,
+            source: text_source,
+            dispatch: store,
+            decoration_source: deco_source,
+            initial_text: Enum.join(lines, "\n"),
+            buffer_id: "a"
+          },
+          extra
+        )
+      )
+
+    # Started, or it would begin with what is published next.
+    settle(pair)
+
+    decorate = fn payload ->
+      :ok = Store.publish(store, deco_source, payload)
+      :sys.get_state(Scenic.PubSub)
+    end
+
+    Map.merge(pair, %{show: show, decorate: decorate, store: store})
+  end
+
+  defp code(count), do: Enum.flat_map(1..count, &["head #{&1}", "  body", "  body"])
+
+  describe "folding turned off" do
+    test "opens the folds, refuses new ones, and gives them back" do
+      pair = start_pair(%{initial_text: Enum.join(code(40), "\n"), folds: [4, 10]})
+      assert Renderer.display_row_count(state(pair.left)) == 120 - 2
+
+      put(pair.left, {:update_settings, %{folding: false}})
+      assert Renderer.display_row_count(state(pair.left)) == 120
+      put(pair.left, {:action, {:toggle_fold, 1}})
+      put(pair.left, {:action, {:fold_to_level, 1}})
+      input(pair.left, {:cursor_button, {:btn_left, 1, [], {10, 5}}})
+      input(pair.left, {:cursor_button, {:btn_right, 1, [], {10, 5}}})
+      assert state(pair.left).folds == MapSet.new()
+      assert state(pair.left).gutter_menu == nil
+
+      # Said again, as hosts do, it is no different.
+      put(pair.left, {:update_settings, %{folding: false}})
+      put(pair.left, {:update_settings, %{folding: true}})
+      assert state(pair.left).folds == MapSet.new([4, 10])
+      put(pair.left, {:update_settings, %{folding: true}})
+      assert state(pair.left).folds == MapSet.new([4, 10])
+    end
+
+    test "the folds given back followed the edits, and opened for the caret" do
+      field = stored_field(code(40))
+      put(field.left, {:action, {:toggle_fold, 4}})
+      put(field.left, {:action, {:toggle_fold, 10}})
+      put(field.left, {:update_settings, %{folding: false}})
+
+      field.show.("a", ["new" | code(40)], %{cursor: %{line: 6, col: 1}})
+      assert state(field.left).folds == MapSet.new()
+      put(field.left, {:update_settings, %{folding: true}})
+      assert state(field.left).folds == MapSet.new([11])
+    end
+
+    test "a view stored meanwhile still has the folds, and another document's are its own" do
+      field = stored_field(code(40))
+      put(field.left, {:action, {:toggle_fold, 4}})
+      put(field.left, {:update_settings, %{folding: false}})
+      :sys.get_state(field.left)
+      wheel(field.left, 0, -2)
+      :sys.get_state(field.left)
+      :sys.get_state(field.store)
+      assert %{folds: [4], offset_y: y} = List.last(views())
+      assert y > 0
+
+      field.show.("b", code(30), %{pane_view: %{offset_x: 0, offset_y: 0, folds: [7]}})
+      assert state(field.left).folds == MapSet.new()
+      put(field.left, {:update_settings, %{folding: true}})
+      assert state(field.left).folds == MapSet.new([7])
+    end
+
+    test "a field can start with it off" do
+      pair =
+        start_pair(%{initial_text: Enum.join(code(4), "\n"), folds: [4], folding: false})
+
+      assert state(pair.left).folds == MapSet.new()
+      put(pair.left, {:update_settings, %{folding: true}})
+      assert state(pair.left).folds == MapSet.new([4])
+    end
+  end
+
+  defp views(acc \\ []) do
+    receive do
+      {:store, {:view_state, view}} -> views([view | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  describe "the view that is stored, and restored" do
+    test "is counted without filler, so it means the same with and without it" do
+      lines = Enum.map(1..300, &"line #{&1}")
+      field = stored_field(lines, %{focused: true})
+      filler = Map.put(decorations(%{fill: %{10 => 7, 40 => 5}}), :buffer_id, "a")
+      field.decorate.(filler)
+      wheel(field.left, 0, -10)
+      :sys.get_state(field.left)
+      :sys.get_state(field.store)
+      {0, y} = offsets(field.left)
+      top = trunc(y / 20) + 1
+      {line, _} = Renderer.display_to_source_cursor(state(field.left), {top, 1})
+      view = List.last(views())
+      assert trunc(view.offset_y / 20) + 1 == line
+
+      # Away and back, with the caret in sight: the same place, every time.
+      cursor = %{line: line + 3, col: 1}
+
+      for _round <- 1..3 do
+        field.decorate.(nil)
+        field.show.("b", lines, %{pane_view: %{offset_x: 0, offset_y: 0, folds: []}})
+        field.show.("a", lines, %{pane_view: view, cursor: cursor})
+        field.decorate.(filler)
+        assert offsets(field.left) == {0, y}
+      end
+    end
+  end
+
+  describe "a linked field, unfocused," do
+    test "keeps its top line when the decorations go: there is nothing to be level with" do
+      pair = start_pair(%{initial_cursor: {1, 1}})
+      put(pair.left, {:set_decorations, decorations(%{fill: %{10 => 7}})})
+      put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 1000}})
+      put(pair.left, {:set_decorations, nil})
+      assert offsets(pair.left) == {0, 1000 - 7 * 20}
+    end
+
+    test "forgets where a link wanted it when linking starts" do
+      pair = start_pair(%{scroll_link: false})
+      put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 400}})
+      wheel(pair.left, 0, -5)
+      {0, y} = offsets(pair.left)
+      put(pair.left, {:update_settings, %{scroll_link: true}})
+      put(pair.left, {:set_decorations, decorations(%{fill: %{2 => 3}})})
+      assert offsets(pair.left) == {0, y + 60}
+    end
+  end
+
+  test "report_scroll says where the field is, moved or not" do
+    pair = start_pair()
+    put(pair.left, :report_scroll)
+    settle(pair)
+    assert events() == [{:scrolled, :left, %{offset_x: 0, offset_y: 0}}]
+  end
+
+  describe "go_to" do
+    test "puts the caret there and the line in the middle, though it was in sight" do
+      pair = start_pair()
+
+      for line <- [150, 152] do
+        put(pair.left, {:go_to, {line, 1}})
+        settle(pair)
+        assert state(pair.left).cursor == {line, 1}
+        {0, y} = offsets(pair.left)
+        assert abs((line - 1) * 20 + 10 - (y + 200)) <= 20
+        assert offsets(pair.right) == {0, y}
+      end
+    end
+
+    test "store-backed: asks the store, and centres on its answer and on no other" do
+      lines = Enum.map(1..300, &"line #{&1}")
+      field = stored_field(lines)
+      put(field.left, {:go_to, {150, 1}})
+      assert_receive {:store, {:action, [{:set_cursor, {150, 1}}]}}
+      # A snapshot that was already on its way.
+      field.show.("a", lines, %{})
+      assert offsets(field.left) == {0, 0}
+      field.show.("a", lines, %{cursor: %{line: 150, col: 1}})
+      {0, y} = offsets(field.left)
+      assert abs(149 * 20 + 10 - (y + 200)) <= 20
+      # And only once.
+      wheel(field.left, 0, 3)
+      {0, moved} = offsets(field.left)
+      field.show.("a", lines, %{cursor: %{line: 150, col: 1}})
+      assert offsets(field.left) == {0, moved}
+    end
+  end
+
+  test "keys that are the host's are left to it" do
+    pair = start_pair(%{focused: true, host_keys: [{:key_down, [:alt]}]})
+    Process.sleep(100)
+    key(pair.left, :key_down, [:alt])
+    assert state(pair.left).cursor == {1, 1}
+    key(pair.left, :key_down)
+    assert state(pair.left).cursor == {2, 1}
+    put(pair.left, {:update_settings, %{host_keys: []}})
+    key(pair.left, :key_down, [:alt])
+    assert state(pair.left).cursor == {3, 1}
+  end
+
   describe "read_only" do
     @edits [
       {:codepoint, {"x", []}},
@@ -447,7 +659,7 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
       for edit <- @edits do
         input(pair.left, edit)
         settle(pair)
-        assert events() == [{:read_only_edit_attempt, :left}], "for #{inspect(edit)}"
+        assert [{:read_only_edit_attempt, :left, _what}] = events(), "for #{inspect(edit)}"
       end
 
       assert state(pair.left).lines == before.lines
@@ -478,7 +690,7 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
       for edit <- @edits ++ @store_edits do
         input(pair.left, edit)
         settle(pair)
-        assert events() == [{:read_only_edit_attempt, :left}], "for #{inspect(edit)}"
+        assert [{:read_only_edit_attempt, :left, _what}] = events(), "for #{inspect(edit)}"
       end
 
       :sys.get_state(store)
@@ -497,6 +709,17 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
           ] do
         input(pair.left, input)
         assert_receive {:store, {:action, [^action]}}
+      end
+
+      # What was refused is named: the host may do it to something else.
+      for {edit, what} <- [
+            {{:key, {:key_s, 1, [:ctrl]}}, :save},
+            {{:key, {:key_z, 1, [:ctrl]}}, :undo},
+            {{:key, {:key_h, 1, [:ctrl]}}, {:replace_mode_requested, :left}}
+          ] do
+        input(pair.left, edit)
+        settle(pair)
+        assert events() == [{:read_only_edit_attempt, :left, what}]
       end
 
       input(pair.left, {:key, {:key_f, 1, [:ctrl]}})

@@ -119,7 +119,7 @@ defmodule ScenicWidgets.TextField do
     and keyboard, copy, find and go to line. Input that would edit, save or
     replace is dropped where it would become an action (an allowlist,
     `Reducer.read_only_allows?/1`), so none reaches the store, and the parent
-    is told with `{:read_only_edit_attempt, id}`.
+    is told with `{:read_only_edit_attempt, id, action}`.
 
   `read_only` filters the field's own input only. Actions the host sends with
   `{:action, action}` go through: a store that must not change should refuse
@@ -187,7 +187,7 @@ defmodule ScenicWidgets.TextField do
   - `{:enter_pressed, id, text}` - Enter pressed (single-line mode only)
   - `{:escape_pressed, id}` - Escape pressed
   - `{:save_requested, id, text}` - Ctrl+S pressed
-  - `{:read_only_edit_attempt, id}` - an editing key in a `read_only` field
+  - `{:read_only_edit_attempt, id, action}` - an editing key in a `read_only` field
   - `{:scrolled, id, %{offset_x: x, offset_y: y}}` - the user scrolled (`scroll_link` only)
   """
 
@@ -378,10 +378,26 @@ defmodule ScenicWidgets.TextField do
     # (e.g., buffer pane shouldn't receive input when search bar is open,
     #  read-only HyperCards shouldn't capture keyboard input)
     case input do
+      # The host acts on these; it asked for the keyboard too.
+      {:key, {key, _action, mods}} when state.host_keys != [] ->
+        if {key, Enum.sort(mods)} in state.host_keys,
+          do: {:noreply, scene},
+          else: take_input(input, scene)
+
+      _input ->
+        take_input(input, scene)
+    end
+  end
+
+  defp take_input(input, scene) do
+    state = scene.assigns.state
+
+    case input do
       # The y bound too: a right-click on a tab above the gutter opened this
       # menu half under the tab bar, and it ate the next click (QA B-083).
       {:cursor_button, {:btn_right, 1, _mods, {x, y}}}
-      when state.show_line_numbers == true and x >= 0 and x <= state.line_number_width and
+      when state.show_line_numbers == true and state.folding and x >= 0 and
+             x <= state.line_number_width and
              y >= 0 and y <= state.frame.size.height ->
         update_scene(scene, state, %{
           state
@@ -440,12 +456,12 @@ defmodule ScenicWidgets.TextField do
       # so a drag-select into the gutter stopped following the pointer beside
       # any foldable line (QA B-087).
       {:cursor_pos, {x, y}}
-      when state.show_line_numbers == true and state.text_drag != true and
+      when state.show_line_numbers == true and state.folding and state.text_drag != true and
              is_nil(state.scrollbar_drag) ->
         handle_fold_hover(input, scene, state, x, y)
 
       {:cursor_button, {:btn_left, 1, _mods, {x, y}}}
-      when state.show_line_numbers == true ->
+      when state.show_line_numbers == true and state.folding ->
         # Scenic has already transformed pointer coordinates into the
         # component's local space. Subtracting frame.pin here made gutter
         # controls work only when the TextField happened to sit at {0, 0}.
@@ -662,14 +678,14 @@ defmodule ScenicWidgets.TextField do
     action = Reducer.input_to_buffer_action(state, input)
 
     if state.read_only and not Reducer.read_only_allows?(action),
-      do: refuse_edit(scene),
+      do: refuse_edit(action, scene),
       else: perform_store_backed_action(action, scene)
   end
 
   # The one place a read-only field turns input away: the host may want to say
-  # why nothing happened.
-  defp refuse_edit(scene) do
-    send_parent_event(scene, {:read_only_edit_attempt, scene.assigns.state.id})
+  # why nothing happened, or do what was asked to something else.
+  defp refuse_edit(action, scene) do
+    send_parent_event(scene, {:read_only_edit_attempt, scene.assigns.state.id, action})
     {:noreply, scene}
   end
 
@@ -771,9 +787,12 @@ defmodule ScenicWidgets.TextField do
     result = Reducer.process_input(state, input)
 
     if state.read_only and not Reducer.read_only_allows?(state, result),
-      do: refuse_edit(scene),
+      do: refuse_edit(refused(result), scene),
       else: take_direct_result(result, scene)
   end
+
+  defp refused({:event, event, _new_state}), do: event
+  defp refused({:noop, _new_state}), do: :edit
 
   defp take_direct_result(result, scene) do
     state = scene.assigns.state
@@ -866,6 +885,21 @@ defmodule ScenicWidgets.TextField do
             update_scene(scene, state, new_state)
         end
       end
+    end
+  end
+
+  # The caret to a line, and that line to the middle of the view, for a jump:
+  # what is around the place is wanted too. Store-backed, the view waits for
+  # the store to say that the caret is there.
+  def handle_put({:go_to, {line, col} = cursor}, scene)
+      when is_integer(line) and is_integer(col) do
+    state = scene.assigns.state
+
+    if state.input_mode == :store_backed do
+      GenServer.cast(state.dispatch, {:action, [{:set_cursor, cursor}]})
+      {:noreply, assign(scene, state: %{state | reveal_caret_on_next_snapshot: {:center, cursor}})}
+    else
+      update_scene(scene, state, State.center_cursor(%{state | cursor: cursor, selection: nil}))
     end
   end
 
@@ -1068,7 +1102,7 @@ defmodule ScenicWidgets.TextField do
 
   Recognised keys include line numbers, matching braces, current-line/current-column
   highlights, wrapping, tab width, frame, colors, font, `highlight_styles`,
-  `decoration_styles`, `scroll_link` and `read_only`. Unknown keys are ignored.
+  `decoration_styles`, `scroll_link`, `read_only`, `folding` and `host_keys`. Unknown keys are ignored.
   """
   @doc """
   Set the "an overlay owns the pointer" flag.
@@ -1082,6 +1116,14 @@ defmodule ScenicWidgets.TextField do
   def handle_put({:set_overlay_open, open?}, scene)
       when is_boolean(open?) or is_map(open?) or is_nil(open?) do
     {:noreply, assign(scene, state: State.set_overlay_open(scene.assigns.state, open?))}
+  end
+
+  # The host is putting the other half of a link level with this one, after a
+  # change of document that neither reports: it asks where this one is.
+  def handle_put(:report_scroll, scene) do
+    state = %{scene.assigns.state | linked_scroll: nil}
+    send_parent_event(scene, {:scrolled, state.id, State.link_offsets(state)})
+    {:noreply, assign(scene, state: state)}
   end
 
   # Row decorations without a source: what `decoration_source` would publish.
@@ -1129,6 +1171,7 @@ defmodule ScenicWidgets.TextField do
           :decoration_styles,
           :scroll_link,
           :read_only,
+          :host_keys,
           :placeholder
         ],
         old_state,
@@ -1145,8 +1188,15 @@ defmodule ScenicWidgets.TextField do
     # is subtle and severe: leaving the scroll's viewport dimensions stale
     # after a frame change made the content area compute an empty visible
     # region, so the gutter drew and the text did not.
+    # A link that starts now has not asked for anything yet.
+    new_state =
+      if new_state.scroll_link != old_state.scroll_link,
+        do: %{new_state | linked_scroll: nil},
+        else: new_state
+
     new_state =
       new_state
+      |> State.put_folding(Map.get(settings, :folding, new_state.folding))
       |> State.match_scroll_direction_to_wrap()
       |> State.recalculate_line_number_width()
       |> State.recalculate_scroll_viewport()
@@ -1387,7 +1437,8 @@ defmodule ScenicWidgets.TextField do
       }
 
       pane_view = Map.get(buf_state, :pane_view, %{})
-      incoming_folds = Map.get(pane_view, :folds, MapSet.to_list(state.folds || MapSet.new()))
+      own_folds = State.own_folds(state)
+      incoming_folds = Map.get(pane_view, :folds, MapSet.to_list(own_folds))
       incoming_uuid = Map.get(buf_state, :uuid)
       buffer_switched? = is_binary(incoming_uuid) and incoming_uuid != state.buffer_id
 
@@ -1395,14 +1446,14 @@ defmodule ScenicWidgets.TextField do
       # adds or removes lines moves the folded blocks below it, so the folds
       # move with them, from this widget's own (newest) set (QA B-179).
       folds_follow_edit? =
-        not buffer_switched? and state.folds not in [nil, MapSet.new()] and
+        not buffer_switched? and own_folds != MapSet.new() and
           length(buf_state.data) != length(state.lines)
 
       new_folds =
         if folds_follow_edit?,
           do:
             ScenicWidgets.TextField.Folding.shift_after_edit(
-              state.folds,
+              own_folds,
               state.lines,
               buf_state.data
             ),
@@ -1416,7 +1467,7 @@ defmodule ScenicWidgets.TextField do
       # hidden (QA B-185). Only on a change: a fold-to-level that covers a
       # resting caret stays folded until the caret moves.
       revealed_folds =
-        if cursor_or_content_changed? and not buffer_switched?,
+        if state.folding and cursor_or_content_changed? and not buffer_switched?,
           do:
             ScenicWidgets.TextField.Folding.expand_to_line(
               buf_state.data,
@@ -1426,7 +1477,11 @@ defmodule ScenicWidgets.TextField do
           else: new_folds
 
       revealed? = revealed_folds != new_folds
-      new_state = %{new_state | folds: revealed_folds}
+
+      new_state =
+        if state.folding,
+          do: %{new_state | folds: revealed_folds},
+          else: %{new_state | kept_folds: new_folds}
 
       # Decorations are kept by line number too. They move with an edit as the
       # folds do, until the host has computed them for the new text; another
@@ -1474,6 +1529,7 @@ defmodule ScenicWidgets.TextField do
               # highlight source republishes for the new document shortly.
               |> Map.put(:highlights, nil)
               |> Map.put(:scroll, Widgex.Scroll.ScrollState.clamp(restored_scroll))
+              |> Map.put(:restored_view, Map.get(pane_view, :viewed?, true))
               |> State.reset_render_window()
               # A drag in flight belongs to the document it started in: its
               # anchor is that document's line and column. Carried over, the
@@ -1531,11 +1587,17 @@ defmodule ScenicWidgets.TextField do
       # The answer to a forwarded caret motion shows the caret even when the
       # caret stayed put (see mark_caret_motion/2).
       reveal_caret? = state.reveal_caret_on_next_snapshot == true
-      new_state = %{new_state | reveal_caret_on_next_snapshot: false}
+      go_to? = state.reveal_caret_on_next_snapshot == {:center, cursor}
+
+      new_state =
+        if reveal_caret? or go_to? or buffer_switched?,
+          do: %{new_state | reveal_caret_on_next_snapshot: false},
+          else: new_state
 
       new_state =
         cond do
           buffer_switched? -> new_state
+          go_to? -> State.center_cursor(new_state)
           not cursor_or_content_changed? and not reveal_caret? -> new_state
           search_jump? -> State.reveal_cursor_centered(new_state)
           true -> State.ensure_cursor_visible(new_state)
@@ -1548,22 +1610,15 @@ defmodule ScenicWidgets.TextField do
     end
   end
 
-  defp maybe_persist_view(old_state, new_state) do
-    old_scroll = old_state.scroll
-    new_scroll = new_state.scroll
+  defp maybe_persist_view(%State{dispatch: nil}, _new_state), do: :ok
 
-    if old_state.dispatch &&
-         (old_scroll.offset_x != new_scroll.offset_x or old_scroll.offset_y != new_scroll.offset_y or
-            old_state.folds != new_state.folds) do
-      GenServer.cast(old_state.dispatch, {
-        :view_state,
-        %{
-          offset_x: new_scroll.offset_x,
-          offset_y: new_scroll.offset_y,
-          folds: MapSet.to_list(new_state.folds)
-        }
-      })
-    end
+  defp maybe_persist_view(old_state, new_state) do
+    moved? =
+      Map.take(old_state.scroll, [:offset_x, :offset_y]) !=
+        Map.take(new_state.scroll, [:offset_x, :offset_y])
+
+    if moved? or State.own_folds(old_state) != State.own_folds(new_state),
+      do: GenServer.cast(new_state.dispatch, {:view_state, Reducer.stored_view(new_state)})
   end
 
   # ===== HANDLE CAST (for Scenic input routing) =====
@@ -1634,10 +1689,11 @@ defmodule ScenicWidgets.TextField do
   defp settle_link(_scene, _old_state, %State{focused: false} = new_state, :layout),
     do: new_state
 
-  defp settle_link(scene, %State{scroll: old}, %State{scroll: new} = new_state, _cause) do
+  defp settle_link(scene, %State{scroll: old}, %State{scroll: new} = new_state, cause) do
     if old.offset_x == new.offset_x and old.offset_y == new.offset_y do
       new_state
     else
+      new_state = if cause == :user, do: %{new_state | restored_view: false}, else: new_state
       new_state = State.leave_link(new_state, old)
 
       if new_state.scroll_link,

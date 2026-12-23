@@ -220,6 +220,18 @@ defmodule ScenicWidgets.TextField.State do
     :scroll_link,
     :linked_scroll,
 
+    # False opens every fold and refuses new ones. `kept_folds` then holds the
+    # document's own (nil while folding is on), for when it is turned back on.
+    :folding,
+    :kept_folds,
+
+    # {key, mods} pairs the host acts on itself: they are not this field's.
+    :host_keys,
+
+    # A document came back with its stored view and nothing has been done to
+    # it since: decorations that arrive now leave its top line at the top.
+    :restored_view,
+
     # Search state
     # Current search string (nil = not searching)
     :search_query,
@@ -409,6 +421,10 @@ defmodule ScenicWidgets.TextField.State do
       # Linked scrolling
       scroll_link: Map.get(data, :scroll_link, false),
       linked_scroll: nil,
+      folding: true,
+      kept_folds: nil,
+      host_keys: Map.get(data, :host_keys, []),
+      restored_view: false,
 
       # Search state
       search_query: nil,
@@ -422,7 +438,34 @@ defmodule ScenicWidgets.TextField.State do
     }
     # If first_visible_line is provided, adjust scroll to show that line at the top
     |> maybe_restore_scroll_position(data, content_frame)
+    |> put_folding(Map.get(data, :folding, true))
   end
+
+  @doc """
+  Turn folding on or off. Off, everything is open; the folds there were are
+  kept, and come back with it, except those that would hide the caret.
+  """
+  def put_folding(%__MODULE__{folding: same} = state, same), do: state
+
+  def put_folding(%__MODULE__{} = state, false) do
+    %{
+      state
+      | folding: false,
+        kept_folds: state.folds,
+        folds: MapSet.new(),
+        fold_hover_line: nil,
+        gutter_menu: nil
+    }
+  end
+
+  def put_folding(%__MODULE__{cursor: {line, _col}, kept_folds: kept} = state, true) do
+    folds = ScenicWidgets.TextField.Folding.expand_to_line(state.lines, kept, line)
+    %{state | folding: true, kept_folds: nil, folds: folds}
+  end
+
+  @doc "The document's folds, open for the moment or not."
+  def own_folds(%__MODULE__{folding: true, folds: folds}), do: folds || MapSet.new()
+  def own_folds(%__MODULE__{folding: false, kept_folds: folds}), do: folds
 
   defp normalize_folds(%MapSet{} = folds), do: folds
   defp normalize_folds(folds) when is_list(folds), do: MapSet.new(folds)
@@ -1450,6 +1493,14 @@ defmodule ScenicWidgets.TextField.State do
       end
 
     state |> reveal_columns_centered() |> ensure_cursor_visible()
+  end
+
+  @doc "The caret's line in the middle of the view, whether or not it was in sight."
+  def center_cursor(%__MODULE__{cursor: cursor, scroll: scroll} = state) do
+    {row, _col} = ScenicWidgets.TextField.Renderer.source_to_display_cursor(state, cursor)
+    middle = (row - 0.5) * line_height(state) - scroll.viewport_height / 2
+    scroll = Widgex.Scroll.ScrollState.clamp(%{scroll | offset_y: round(middle)})
+    %{state | scroll: scroll} |> reveal_columns_centered() |> ensure_cursor_visible()
   end
 
   # Sideways, the same rule: a jump that leaves the cursor, or the current

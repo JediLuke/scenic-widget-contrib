@@ -61,7 +61,11 @@ range; give both an alpha, `{r, g, b, a}`. A kind with no style is grey.
 - New decorations do not move what is being read: the caret's row keeps its
   height while the field is focused and the caret is on screen, else a field
   with `scroll_link` goes where the link last put it, else the top line stays.
-  A field scrolled to the very top stays there.
+  A field scrolled to the very top stays there. In a document that has just
+  come back with its stored view, and when decorations go (`nil`), the link is
+  not asked; in the first case the top line stays, caret or no caret.
+- The view a store is sent (`:view_state`) does not count the filler above it,
+  so it means the same line whatever decorations the document comes back with.
 
 ### While the host is behind
 
@@ -108,7 +112,9 @@ def handle_event({:scrolled, :left, offsets}, _from, scene) do
 end
 ```
 
-After changing the document in one field, align the other yourself.
+After changing the document in one field, align the other yourself. The put
+`:report_scroll` makes a field send its `{:scrolled, …}` now, moved or not, and
+passing that on as usual does it.
 `{:scroll_to, _}` is not written back to the store as the user's own scrolling
 is (`:view_state`).
 
@@ -117,21 +123,31 @@ is (`:view_state`).
 | | |
 |---|---|
 | Param / `:update_settings` key | `read_only: true` (default `false`) |
-| Event | `{:read_only_edit_attempt, id}` |
+| Event | `{:read_only_edit_attempt, id, action}` |
 
 The field takes focus, and keeps its caret, navigation, selection by mouse and
 keyboard, copy, find and go to line. Input that would edit, save (Ctrl+S) or
 replace (Ctrl+H) is dropped where it becomes an action, by an allowlist, and the
-parent gets the event, one per key press. `editable: false` is something else: no
+parent gets the event, one per key press. `action` is what was refused (`:save`,
+`:undo`, `{:replace_mode_requested, id}`, `{:insert, …}`), for a host that wants
+to do it to another field. `editable: false` is something else: no
 focus, no caret and no keyboard at all.
 
 Only the field's own input is filtered. `{:action, action}` puts from the host
 go through, and so does anything the store does.
 
 ```elixir
-def handle_event({:read_only_edit_attempt, :left}, _from, scene),
+def handle_event({:read_only_edit_attempt, :left, _action}, _from, scene),
   do: {:noreply, show_status(scene, "This side cannot be edited")}
 ```
+
+## 3a. TextField: for a host with two of them
+
+| | |
+|---|---|
+| Param / `:update_settings` key | `folding: false` (default `true`) opens every fold, and refuses new ones by click, menu or action. The document's own folds are kept, follow its edits, stay in its stored view, and come back with `folding: true`, less any that would hide the caret |
+| Param / `:update_settings` key | `host_keys: [{:key_down, [:alt]}]` (default `[]`): keys the field leaves alone, because the host has asked for `:key` too and acts on them. The modifiers are in alphabetical order |
+| Put | `{:go_to, {line, col}}`: the caret there, and its line in the middle of the view though it was in sight already. Reported like any scroll |
 
 ## 4. RowPane
 

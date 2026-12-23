@@ -698,6 +698,12 @@ defmodule ScenicWidgets.TextField.Reducer do
   # Select everything, so the next character typed replaces it.
   def process_action(state, :select_all), do: {:noop, select_all(state)}
 
+  def process_action(%State{folding: false} = state, {fold, _line_or_level})
+      when fold in [:toggle_fold, :fold_to_level],
+      do: {:noop, state}
+
+  def process_action(%State{folding: false} = state, :unfold_all), do: {:noop, state}
+
   def process_action(%State{} = state, {:toggle_fold, line}) when is_integer(line) do
     folds = ScenicWidgets.TextField.Folding.toggle(state.lines, state.folds, line)
 
@@ -2320,9 +2326,10 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp show_decorations(%State{decorations: same} = state, same), do: state
 
   defp show_decorations(%State{} = state, decorations) do
-    anchor = decoration_anchor(state)
+    anchor = decoration_anchor(state, decorations)
+    linked_scroll = if decorations, do: state.linked_scroll
 
-    %{state | decorations: decorations}
+    %{state | decorations: decorations, linked_scroll: linked_scroll}
     |> resize_mark_column(state)
     |> update_scroll_content_size()
     |> hold_anchor(anchor)
@@ -2331,13 +2338,14 @@ defmodule ScenicWidgets.TextField.Reducer do
   # Filler above the view would push the text under the reader's eyes down.
   # What stays at its height is the caret's row while the caret is in use and
   # in sight, else the row at the top of the view. An unfocused half of a
-  # scroll link holds nothing: its place is where the other half puts it.
-  defp decoration_anchor(%State{} = state) do
+  # scroll link holds nothing: its place is where the other half puts it, once
+  # it has. With the decorations gone there is nothing to be level with.
+  defp decoration_anchor(%State{} = state, decorations) do
     cond do
-      state.focused and State.cursor_on_screen?(state) ->
+      state.focused and not state.restored_view and State.cursor_on_screen?(state) ->
         {state.cursor, display_row(state, state.cursor)}
 
-      state.scroll_link ->
+      state.scroll_link and state.linked_scroll != nil and decorations != nil ->
         :linked
 
       # At the very top the reader is shown what is above the first line.
@@ -2361,6 +2369,40 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp hold_anchor(%State{scroll: scroll} = state, {cursor, old_row}) do
     moved = (display_row(state, cursor) - old_row) * State.line_height(state)
     %{state | scroll: ScrollState.clamp(%{scroll | offset_y: scroll.offset_y + moved})}
+  end
+
+  @doc """
+  What of the view is worth keeping while another document is shown: where it
+  is scrolled to and what is folded. The filler above is not counted, since it
+  is the host's and may be gone, or be more, when the document comes back.
+  """
+  def stored_view(%State{scroll: scroll} = state) do
+    %{
+      offset_x: scroll.offset_x,
+      offset_y: scroll.offset_y - filler_above(state),
+      folds: state |> State.own_folds() |> MapSet.to_list()
+    }
+  end
+
+  defp filler_above(%State{scroll: %{offset_y: offset_y}} = state) do
+    alias ScenicWidgets.TextField.Renderer
+    line_height = State.line_height(state)
+
+    if Decorations.any_fill?(state.decorations) do
+      top_row = trunc(offset_y / line_height) + 1
+      {line, _col} = Renderer.display_to_source_cursor(state, {top_row, 1})
+
+      filler =
+        Enum.sum(for {at, rows} <- Decorations.fill(state.decorations), at <= line, do: rows)
+
+      case Renderer.row_kind(state, top_row) do
+        # In the middle of filler, the view that is kept starts at the line below.
+        :filler -> offset_y - (display_row(state, {line, 1}) - 1 - filler) * line_height
+        _text -> filler * line_height
+      end
+    else
+      0
+    end
   end
 
   defp display_row(state, cursor),
