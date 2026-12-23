@@ -2362,6 +2362,26 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  @doc """
+  After settings that lay the text out in other rows (wrapping, folding), the
+  line that was at the top of `old_state`'s view is at the top of this one's.
+  """
+  def keep_top_line(%State{} = state, %State{scroll: %{offset_y: 0}}), do: state
+
+  def keep_top_line(%State{wrap_mode: wrap, folds: folds} = state, %State{
+        wrap_mode: wrap,
+        folds: folds
+      }),
+      do: state
+
+  def keep_top_line(%State{} = state, %State{} = old_state) do
+    alias ScenicWidgets.TextField.Renderer
+    top_row = trunc(old_state.scroll.offset_y / State.line_height(old_state)) + 1
+    cursor = Renderer.display_to_source_cursor(old_state, {top_row, 1})
+    top = (display_row(state, cursor) - 1) * State.line_height(state)
+    %{state | scroll: ScrollState.clamp(%{state.scroll | offset_y: top})}
+  end
+
   # Back to where the link wants it: there may have been no room before.
   defp hold_anchor(%State{} = state, :linked), do: State.rest_on_link(state)
   defp hold_anchor(%State{} = state, :top), do: state

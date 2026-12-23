@@ -897,7 +897,9 @@ defmodule ScenicWidgets.TextField do
 
     if state.input_mode == :store_backed do
       GenServer.cast(state.dispatch, {:action, [{:set_cursor, cursor}]})
-      {:noreply, assign(scene, state: %{state | reveal_caret_on_next_snapshot: {:center, cursor}})}
+
+      {:noreply,
+       assign(scene, state: %{state | reveal_caret_on_next_snapshot: {:center, cursor}})}
     else
       update_scene(scene, state, State.center_cursor(%{state | cursor: cursor, selection: nil}))
     end
@@ -1202,6 +1204,7 @@ defmodule ScenicWidgets.TextField do
       |> State.recalculate_scroll_viewport()
       |> Reducer.update_scroll_content_size()
       |> Renderer.prepare_display_cache()
+      |> Reducer.keep_top_line(old_state)
 
     new_state =
       if caret_was_on_screen? and not State.cursor_on_screen?(new_state),

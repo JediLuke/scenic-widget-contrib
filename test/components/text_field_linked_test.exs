@@ -574,6 +574,28 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  test "wrap and folding, turned off and on, keep the line at the top" do
+    long = Enum.map_join(1..120, "\n", &"head #{&1} #{String.duplicate("word ", 40)}\n  body")
+
+    pair =
+      start_pair(%{initial_text: long, wrap_mode: :word, folds: [3, 9, 41], scroll_link: false})
+
+    put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 3_000}})
+
+    top = fn ->
+      left = state(pair.left)
+      row = trunc(left.scroll.offset_y / 20) + 1
+      left |> Renderer.display_to_source_cursor({row, 1}) |> elem(0)
+    end
+
+    line = top.()
+    assert line > 41
+    put(pair.left, {:update_settings, %{wrap_mode: :none, folding: false}})
+    assert top.() == line
+    put(pair.left, {:update_settings, %{wrap_mode: :word, folding: true}})
+    assert top.() == line
+  end
+
   test "report_scroll says where the field is, moved or not" do
     pair = start_pair()
     put(pair.left, :report_scroll)
