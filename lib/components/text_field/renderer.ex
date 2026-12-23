@@ -100,7 +100,8 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp display_cache_key(%State{} = state) do
     {state.lines, state.folds, state.wrap_mode, content_area_width(state), state.font,
-     state.tab_width, Decorations.fill(state.decorations)}
+     state.tab_width, Decorations.fill(state.decorations),
+     Decorations.collapsed(state.decorations)}
   end
 
   defp display_cache_valid?(%State{} = state) do
@@ -511,7 +512,8 @@ defmodule ScenicWidgets.TextField.Renderer do
   #   1. one flat rectangle for each run of filler rows (hatching them cost
   #      ~50 primitives a row, the whole measured price of decorations);
   #   2. a full-width rectangle behind every display row of a `line_bg` line;
-  #   3. a stronger one over each `ranges` span, placed by the functions the
+  #   3. a full-width rectangle behind each collapsed row;
+  #   4. a stronger one over each `ranges` span, placed by the functions the
   #      search matches use, so tabs and wrap breaks are honoured.
   defp render_decorations(graph, %State{decorations: nil}), do: graph
 
@@ -525,6 +527,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     graph
     |> render_filler_runs(state, rows, width)
     |> render_line_backgrounds(state, rows, decorations.line_bg, width)
+    |> render_collapsed_bands(state, rows, width)
     |> render_decoration_ranges(state, decorations.ranges, display_lines, mapping, first, last)
   end
 
@@ -550,6 +553,17 @@ defmodule ScenicWidgets.TextField.Renderer do
           fill: State.decoration_style(state, Map.fetch!(line_bg, source)).bg,
           translate: {0, row_top(state, row)},
           id: {:decoration_bg, row}
+        )
+    end
+  end
+
+  defp render_collapsed_bands(graph, state, rows, width) do
+    for {{_source, :collapsed}, row} <- rows, reduce: graph do
+      g ->
+        Primitives.rect(g, {width, State.line_height(state)},
+          fill: State.decoration_color(state, :collapsed_bg),
+          translate: {0, row_top(state, row)},
+          id: {:decoration_collapsed, row}
         )
     end
   end
@@ -888,6 +902,8 @@ defmodule ScenicWidgets.TextField.Renderer do
          last,
          row_segments
        ) do
+    collapsed_rows = collapsed_rows(state, first, last)
+
     display_lines
     |> Enum.slice(first - 1, max(last - first + 1, 0))
     |> Enum.with_index(first)
@@ -919,7 +935,11 @@ defmodule ScenicWidgets.TextField.Renderer do
             content,
             [
               {:translate, {line_x, y_pos}},
-              {:fill, state.colors.text},
+              {:fill,
+               if(line_num in collapsed_rows,
+                 do: State.decoration_color(state, :collapsed_text),
+                 else: state.colors.text
+               )},
               {:font_size, state.font.size},
               {:font, state.font.name},
               {:id, {:text_line, line_num}}
@@ -928,6 +948,19 @@ defmodule ScenicWidgets.TextField.Renderer do
           )
       end
     end)
+  end
+
+  # The rows of first..last that stand for lines not shown.
+  defp collapsed_rows(state, first, last) do
+    if map_size(Decorations.collapsed(state.decorations)) == 0 do
+      []
+    else
+      {_lines, mapping} = projection(state)
+
+      for {{_source, :collapsed}, row} <-
+            mapping |> Enum.slice((first - 1)..(last - 1)//1) |> Enum.with_index(first),
+          do: row
+    end
   end
 
   # ===== HIGHLIGHTED ROWS =====
@@ -1206,6 +1239,17 @@ defmodule ScenicWidgets.TextField.Renderer do
 
     texts = run_source_texts(state.lines, runs)
 
+    # A collapsed row stands for text that is selected, and is lit as it is.
+    graph =
+      for {{source, :collapsed}, row} <-
+            mapping |> Enum.slice((first - 1)..(last - 1)//1) |> Enum.with_index(first),
+          source >= sel_start_line and source < sel_end_line,
+          reduce: graph do
+        g ->
+          label = Enum.at(display_lines, row - 1)
+          highlight_fold_summary(g, state, label, row, x_offset, selection_color)
+      end
+
     runs
     |> Enum.reduce(graph, fn {source, {first_row, segments, summary}}, acc_graph ->
       source_text = Map.fetch!(texts, source)
@@ -1400,7 +1444,7 @@ defmodule ScenicWidgets.TextField.Renderer do
         collect_runs(texts, rest, row + 1, first, last, run, acc)
 
       # In no line's run, but a row all the same.
-      kind == :filler ->
+      kind in [:filler, :collapsed] ->
         collect_runs(texts, rest, row + 1, first, last, run, acc)
     end
   end
@@ -2160,7 +2204,7 @@ defmodule ScenicWidgets.TextField.Renderer do
         {source_num, kind, text}, {line_acc, mapping_acc, memo_acc} ->
           {line_acc, mapping_acc} =
             case fill do
-              %{^source_num => rows} when kind == :first ->
+              %{^source_num => rows} when kind in [:first, :collapsed] ->
                 push_filler(line_acc, mapping_acc, source_num, rows)
 
               _ ->
@@ -2202,13 +2246,14 @@ defmodule ScenicWidgets.TextField.Renderer do
   #   :fold_summary  the "… N lines" row under a folded header
   #   :filler        a blank row the decorations asked for, holding no text:
   #                  before its line's first row, or after the last line
+  #   :collapsed     the row that stands for a run of lines, by its first line
   #
   # Prepended in reverse, as the rows themselves are.
   defp map_rows([_first | rest], source, :first, acc),
     do: Enum.reduce(rest, [{source, :first} | acc], fn _, acc -> [{source, :wrap} | acc] end)
 
-  defp map_rows(rows, source, :fold_summary, acc),
-    do: Enum.reduce(rows, acc, fn _, acc -> [{source, :fold_summary} | acc] end)
+  defp map_rows(rows, source, kind, acc) when kind in [:fold_summary, :collapsed],
+    do: Enum.reduce(rows, acc, fn _, acc -> [{source, kind} | acc] end)
 
   # Convert source cursor position to display cursor position
   # When lines wrap, we need to find which display line the cursor is on
@@ -2226,7 +2271,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
     case first_display_row(mapping, source_line) do
       nil ->
-        {1, source_col}
+        {hiding_row(state, mapping, source_line), 1}
 
       first_row ->
         segments =
@@ -2241,6 +2286,15 @@ defmodule ScenicWidgets.TextField.Renderer do
         source_text = Enum.at(state.lines, source_line - 1, "")
         {offset, display_col} = find_cursor_in_wrapped_lines(segments, source_col, source_text)
         {first_row + offset - 1, display_col}
+    end
+  end
+
+  # Where a line that is not drawn is: on the row that stands for it. One inside
+  # a fold has always been put on the first.
+  defp hiding_row(state, mapping, source_line) do
+    case Decorations.run_of(state.decorations, source_line) do
+      nil -> 1
+      first -> Enum.find_index(mapping, &(&1 == {first, :collapsed})) + 1
     end
   end
 
@@ -2339,8 +2393,16 @@ defmodule ScenicWidgets.TextField.Renderer do
     do: row_kind(state, display_row) == :fold_summary
 
   @doc """
-  What a display row is: `:first`, `:wrap`, `:fold_summary` or `:filler` (see
-  `map_rows/4`), or nil past either end of the document.
+  The first of the lines a collapsed row stands for, or nil for a row that is
+  something else.
+  """
+  def collapsed_line(%State{} = state, display_row) do
+    if row_kind(state, display_row) == :collapsed, do: display_to_source_line(state, display_row)
+  end
+
+  @doc """
+  What a display row is: `:first`, `:wrap`, `:fold_summary`, `:filler` or
+  `:collapsed` (see `map_rows/4`), or nil past either end of the document.
   """
   def row_kind(%State{} = state, display_row) when display_row >= 1 do
     {_display_lines, mapping} = projection(state)
@@ -2354,14 +2416,18 @@ defmodule ScenicWidgets.TextField.Renderer do
   def row_kind(%State{}, _display_row), do: nil
 
   @doc """
-  The display row itself or, for a filler row, the nearest one that shows
-  text: the one below when two are as near.
+  The display row itself or, for a filler or collapsed row, the nearest one that
+  shows text: the one below when two are as near.
   """
   def nearest_text_row(%State{} = state, display_row) do
-    if row_kind(state, display_row) == :filler do
+    if row_kind(state, display_row) in [:filler, :collapsed] do
       {_display_lines, mapping} = projection(state)
 
-      for({{_source, kind}, row} when kind != :filler <- Enum.with_index(mapping, 1), do: row)
+      for(
+        {{_source, kind}, row} when kind not in [:filler, :collapsed] <-
+          Enum.with_index(mapping, 1),
+        do: row
+      )
       |> Enum.reverse()
       |> Enum.min_by(&abs(&1 - display_row))
     else
@@ -2421,6 +2487,26 @@ defmodule ScenicWidgets.TextField.Renderer do
         summary = "… #{count} #{if count == 1, do: "line", else: "lines"}"
         [{line, :first, text}, {line, :fold_summary, indent <> summary}]
     end)
+    |> collapse(Decorations.collapsed(state.decorations))
+  end
+
+  defp collapse(rows, collapsed) when map_size(collapsed) == 0, do: rows
+
+  defp collapse(rows, collapsed) do
+    rows
+    |> Enum.reduce({[], 0}, fn
+      {line, _kind, _text}, {shown, until} when line < until ->
+        {shown, until}
+
+      {line, :first, _text}, {shown, _until} when is_map_key(collapsed, line) ->
+        %{count: count, label: label} = Map.fetch!(collapsed, line)
+        {[{line, :collapsed, label} | shown], line + count}
+
+      row, {shown, until} ->
+        {[row | shown], until}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
   end
 
   defp fold_summary_indent(text, tab_width) do

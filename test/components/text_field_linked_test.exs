@@ -294,6 +294,67 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  describe "collapsed lines" do
+    # Lines 11 to 60 are one row, the eleventh.
+    defp collapsed(extra \\ %{}),
+      do: decorations(Map.put(extra, :collapsed, %{11 => %{count: 50, label: "… 50 lines"}}))
+
+    defp click(%{left: left} = pair, point) do
+      input(left, {:cursor_button, {:btn_left, 1, [], point}})
+      input(left, {:cursor_button, {:btn_left, 0, [], point}})
+      settle(pair)
+    end
+
+    test "a click on the row is the host's, wherever on it, and moves nothing" do
+      pair = start_pair()
+      put(pair.left, {:set_decorations, collapsed()})
+      before = state(pair.left).cursor
+
+      for x <- [5, 200, 500] do
+        click(pair, {x, 10 * 20 + 14})
+        assert events() == [{:collapsed_clicked, :left, 11}]
+      end
+
+      assert state(pair.left).cursor == before
+      # The row below it is a line like any other, and so is the scrollbar.
+      click(pair, {200, 11 * 20 + 14})
+      assert {61, _col} = state(pair.left).cursor
+      refute Enum.any?(events(), &match?({:collapsed_clicked, _, _}, &1))
+      click(pair, {593, 10 * 20 + 14})
+      assert [{:scrolled, :left, _paged}] = events()
+      put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 0}})
+      # Under a menu it is not there to be clicked.
+      put(pair.left, {:set_overlay_open, true})
+      click(pair, {200, 10 * 20 + 14})
+      refute Enum.any?(events(), &match?({:collapsed_clicked, _, _}, &1))
+    end
+
+    test "a caret that comes to a line inside is reported, and one that passes is not" do
+      pair = start_pair(%{initial_cursor: {10, 1}})
+      put(pair.left, {:set_decorations, collapsed()})
+      put(pair.left, :focus)
+      Process.sleep(100)
+      key(pair.left, :key_down)
+      settle(pair)
+      assert state(pair.left).cursor == {61, 1}
+      refute Enum.any?(events(), &match?({:hidden_line_reached, _, _}, &1))
+      key(pair.left, :key_left)
+      settle(pair)
+      assert {60, _col} = state(pair.left).cursor
+      assert {:hidden_line_reached, :left, 60} in events()
+    end
+
+    test "the caret stays at its height when lines above it are collapsed and shown" do
+      pair = start_pair(%{initial_cursor: {100, 1}})
+      put(pair.left, :focus)
+      put(pair.left, {:scroll_to, %{offset_x: 0, offset_y: 1900}})
+      put(pair.left, {:set_decorations, collapsed()})
+      assert offsets(pair.left) == {0, 1900 - 49 * 20}
+      put(pair.left, {:set_decorations, decorations(%{})})
+      assert offsets(pair.left) == {0, 1900}
+    end
+  end
+
   describe "linked scrolling" do
     test "driving either field in turn moves both, once each, with no echo" do
       pair = start_pair()

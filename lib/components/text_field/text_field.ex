@@ -135,7 +135,12 @@ defmodule ScenicWidgets.TextField do
     (`ScenicWidgets.TextField.Decorations`), or nil for none. The same payload
     can be sent with the put `{:set_decorations, payload | nil}`.
   - `decoration_styles` — `%{kind => %{bg: color, strong: color}}`, plus
-    `:filler_bg` and `:mark`, each a colour. Greys where nothing is given.
+    `:filler_bg`, `:mark`, `:collapsed_bg` and `:collapsed_text`, each a
+    colour. Greys where nothing is given.
+
+  A run of lines can also be collapsed to one row that says so. The host shows
+  them again when it is told of a click on the row, or that the caret has come
+  to a line inside (`:collapsed_clicked` and `:hidden_line_reached` below).
 
   Filler rows carry no line number, cannot hold the caret and are stepped
   over by Up and Down. Marks are drawn in a gutter column of their own, right
@@ -189,6 +194,8 @@ defmodule ScenicWidgets.TextField do
   - `{:save_requested, id, text}` - Ctrl+S pressed
   - `{:read_only_edit_attempt, id, action}` - an editing key in a `read_only` field
   - `{:scrolled, id, %{offset_x: x, offset_y: y}}` - the user scrolled (`scroll_link` only)
+  - `{:collapsed_clicked, id, line}` - the row that stands for `line` and those after it
+  - `{:hidden_line_reached, id, line}` - the caret is now on a line that is collapsed
   """
 
   use Scenic.Component, has_children: false
@@ -383,6 +390,18 @@ defmodule ScenicWidgets.TextField do
         if {key, Enum.sort(mods)} in state.host_keys,
           do: {:noreply, scene},
           else: take_input(input, scene)
+
+      # What a collapsed row stands for is the host's to show. A press on it is
+      # that and nothing else: the caret and the keyboard stay where they are.
+      {:cursor_button, {:btn_left, 1, _mods, coords}} when is_nil(state.gutter_menu) ->
+        case Reducer.collapsed_line_at(state, coords) do
+          nil ->
+            take_input(input, scene)
+
+          line ->
+            send_parent_event(scene, {:collapsed_clicked, state.id, line})
+            {:noreply, scene}
+        end
 
       _input ->
         take_input(input, scene)
@@ -1713,6 +1732,7 @@ defmodule ScenicWidgets.TextField do
     new_state = carry_decorations(old_state, new_state)
     # Before drawing: the other half draws at the same time, not after.
     new_state = settle_link(scene, old_state, new_state, cause)
+    report_hidden_caret(scene, old_state, new_state)
     old_state = Renderer.prepare_display_cache(old_state)
 
     # Whatever moved the scroll (wheel, cursor-follow, a jump to a search
@@ -1743,6 +1763,17 @@ defmodule ScenicWidgets.TextField do
       |> push_graph(graph)
 
     {:noreply, scene}
+  end
+
+  # The caret has gone to a line that is not drawn (Right at the end of the line
+  # above, a match found, a line gone to): the host is asked to show it.
+  defp report_hidden_caret(_scene, %State{cursor: cursor}, %State{cursor: cursor}), do: :ok
+
+  defp report_hidden_caret(scene, _old_state, %State{cursor: {line, _col}} = state) do
+    if ScenicWidgets.TextField.Decorations.hidden?(state.decorations, line),
+      do: send_parent_event(scene, {:hidden_line_reached, state.id, line})
+
+    :ok
   end
 
   # A caret that moved is drawn at once and the blink starts over, as in

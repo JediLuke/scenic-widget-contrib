@@ -719,7 +719,12 @@ defmodule ScenicWidgets.TextField.State do
   # Greys that read over a dark or a light page: a host that wants its kinds
   # told apart says how through `decoration_styles`.
   @default_decoration_style %{bg: {128, 128, 128, 45}, strong: {128, 128, 128, 100}}
-  @default_decoration_colors %{filler_bg: {128, 128, 128, 25}, mark: {128, 128, 128}}
+  @default_decoration_colors %{
+    filler_bg: {128, 128, 128, 25},
+    mark: {128, 128, 128},
+    collapsed_bg: {128, 128, 128, 45},
+    collapsed_text: {128, 128, 128}
+  }
 
   @doc "How a decoration kind is drawn: `%{bg: color, strong: color}`."
   def decoration_style(%__MODULE__{decoration_styles: styles}, kind) when is_atom(kind) do
@@ -729,9 +734,12 @@ defmodule ScenicWidgets.TextField.State do
     end
   end
 
-  @doc "The colour of filler rows (`:filler_bg`) or of gutter marks (`:mark`)."
+  @doc """
+  The colour of filler rows (`:filler_bg`), of gutter marks (`:mark`), or of a
+  collapsed row (`:collapsed_bg`) and what it says (`:collapsed_text`).
+  """
   def decoration_color(%__MODULE__{decoration_styles: styles}, key)
-      when key in [:filler_bg, :mark],
+      when key in [:filler_bg, :mark, :collapsed_bg, :collapsed_text],
       do: styles |> Map.take([key]) |> Enum.into(@default_decoration_colors) |> Map.fetch!(key)
 
   defp calculate_max_lines(frame, font) do

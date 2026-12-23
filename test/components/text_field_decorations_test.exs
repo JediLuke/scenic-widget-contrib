@@ -594,4 +594,98 @@ defmodule ScenicWidgets.TextField.DecorationsTest do
                [{4, :filler}, {4, :filler}, {4, :first}]
     end
   end
+
+  describe "collapsed lines" do
+    @many for n <- 1..20, do: "line #{n}"
+
+    # Lines 4 to 13 are one row; two blank rows face something before line 15.
+    defp collapsed(extra \\ []) do
+      state(@many, extra)
+      |> decorate(%{collapsed: %{4 => %{count: 10, label: "… 10 lines"}}, fill: %{15 => 2}})
+    end
+
+    test "a run is one row, which stands for every line in it" do
+      state = collapsed()
+      assert Renderer.display_row_count(state) == 20 - 10 + 1 + 2
+      assert Enum.at(state.display_lines, 3) == "… 10 lines"
+      assert Renderer.row_kind(state, 4) == :collapsed
+      assert Renderer.source_to_display_cursor(state, {3, 2}) == {3, 2}
+
+      for line <- [4, 9, 13],
+          do: assert(Renderer.source_to_display_cursor(state, {line, 3}) == {4, 1})
+
+      assert Renderer.source_to_display_cursor(state, {14, 2}) == {5, 2}
+      assert Renderer.source_to_display_cursor(state, {15, 1}) == {8, 1}
+      assert Renderer.collapsed_line(state, 4) == 4
+      assert Renderer.collapsed_line(state, 5) == nil
+      assert Decorations.hidden?(state.decorations, 13)
+      refute Decorations.hidden?(state.decorations, 14)
+    end
+
+    test "the content is as high as its rows" do
+      shorter = collapsed().scroll.content_height
+      whole = decorate(state(@many), %{fill: %{15 => 2}}).scroll.content_height
+      assert whole - shorter == 9 * State.line_height(state(@many))
+    end
+
+    test "Up and Down step over it, and out of it" do
+      state = %{collapsed(input_mode: :store_backed) | cursor: {3, 2}}
+      down = Reducer.input_to_buffer_action(state, {:key, {:key_down, 1, []}})
+      assert {:display_move, {{14, 2}, _}, {:set_cursor, {14, 2}}} = down
+
+      state = %{state | cursor: {14, 2}}
+      up = Reducer.input_to_buffer_action(state, {:key, {:key_up, 1, []}})
+      assert {:display_move, {{3, 2}, _}, {:set_cursor, {3, 2}}} = up
+
+      state = %{state | cursor: {8, 1}}
+      down = Reducer.input_to_buffer_action(state, {:key, {:key_down, 1, []}})
+      assert {:display_move, {{14, 1}, _}, {:set_cursor, {14, 1}}} = down
+    end
+
+    test "is drawn as a band with its label, without a number" do
+      state =
+        put_in(collapsed().decoration_styles, %{
+          collapsed_bg: {1, 2, 3},
+          collapsed_text: {4, 5, 6}
+        })
+
+      drawn = Renderer.initial_render(Graph.build(), state)
+      [band] = Graph.get(drawn, {:decoration_collapsed, 4})
+      assert band.styles.fill == {:color, {:color_rgba, {1, 2, 3, 255}}}
+      [label] = Graph.get(drawn, {:text_line, 4})
+      assert label.data == "… 10 lines"
+      assert label.styles.fill == {:color, {:color_rgba, {4, 5, 6, 255}}}
+      [number] = Graph.get(drawn, {:line_number, 4})
+      assert number.data == ""
+      assert [%{data: "14"}] = Graph.get(drawn, {:line_number, 5})
+    end
+
+    test "a selection across it lights it" do
+      state = %{collapsed() | selection: {{2, 1}, {15, 2}}}
+      drawn = Renderer.initial_render(Graph.build(), state)
+      assert [_] = Graph.get(drawn, {:selection_highlight, 4})
+      state = %{state | selection: {{14, 1}, {15, 2}}}
+      drawn = Renderer.initial_render(Graph.build(), state)
+      assert [] = Graph.get(drawn, {:selection_highlight, 4})
+    end
+
+    test "the view that is kept is counted in lines" do
+      state = collapsed()
+      line_height = State.line_height(state)
+      scrolled = put_in(state.scroll.offset_y, 4 * line_height)
+      assert Reducer.stored_view(scrolled).offset_y == 13 * line_height
+    end
+
+    test "moves with an edit above, stays for one below, and opens for one inside" do
+      decorations = collapsed().decorations
+      runs = &Decorations.shift_after_edit(decorations, @many, &1).collapsed
+      run = %{count: 10, label: "… 10 lines"}
+      assert runs.(["new" | @many]) == %{5 => run}
+      assert runs.(tl(@many)) == %{3 => run}
+      assert runs.(List.insert_at(@many, 16, "new")) == %{4 => run}
+      assert runs.(List.insert_at(@many, 7, "new")) == %{}
+      assert runs.(List.replace_at(@many, 7, "new")) == %{}
+      assert runs.(List.replace_at(@many, 2, "new")) == %{4 => run}
+    end
+  end
 end

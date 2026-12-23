@@ -1438,6 +1438,22 @@ defmodule ScenicWidgets.TextField.Reducer do
     end
   end
 
+  @doc """
+  The first line of the collapsed run whose row is at `coords`, gutter included;
+  nil anywhere else, and where a scrollbar or an overlay is on top.
+  """
+  def collapsed_line_at(%State{} = state, {_x, y} = coords) do
+    if map_size(Decorations.collapsed(state.decorations)) > 0 and
+         State.point_inside?(state, coords) and
+         not store_backed_overlay_click?(state, coords) and
+         State.scrollbar_hit_test(state, coords) == nil and
+         State.scrollbar_track_hit_test(state, coords) == nil do
+      # As State.click_to_cursor/2 counts rows.
+      row = div(max(trunc(y + state.scroll.offset_y - 4), 0), State.line_height(state)) + 1
+      ScenicWidgets.TextField.Renderer.collapsed_line(state, row)
+    end
+  end
+
   # In :store_backed mode, treat clicks whose local coordinates land far past
   # the rendered text content of the clicked line as belonging to a sibling
   # overlay (e.g. IconMenu dropdown). See click handler comment above.
@@ -1869,9 +1885,13 @@ defmodule ScenicWidgets.TextField.Reducer do
   # Filler has no text either, and comes in runs. Past the document's edge
   # there is no row at all, and the callers refuse to go there.
   defp step_over_synthetic_rows(state, target_row, step) do
-    if ScenicWidgets.TextField.Renderer.row_kind(state, target_row) in [:fold_summary, :filler],
-      do: step_over_synthetic_rows(state, target_row + step, step),
-      else: target_row
+    if ScenicWidgets.TextField.Renderer.row_kind(state, target_row) in [
+         :fold_summary,
+         :filler,
+         :collapsed
+       ],
+       do: step_over_synthetic_rows(state, target_row + step, step),
+       else: target_row
   end
 
   defp display_target(state, target_row, goal) do
@@ -1887,7 +1907,7 @@ defmodule ScenicWidgets.TextField.Reducer do
   defp display_equals_source?(%State{wrap_mode: :none} = state),
     do:
       (state.folds == nil or MapSet.size(state.folds) == 0) and
-        not Decorations.any_fill?(state.decorations)
+        Decorations.rows_are_lines?(state.decorations)
 
   defp display_equals_source?(_state), do: false
 
@@ -2443,13 +2463,13 @@ defmodule ScenicWidgets.TextField.Reducer do
 
   @doc """
   What of the view is worth keeping while another document is shown: where it
-  is scrolled to and what is folded. The filler above is not counted, since it
-  is the host's and may be gone, or be more, when the document comes back.
+  is scrolled to and what is folded. The filler above is not counted, and the
+  lines collapsed above are, since both are the host's and may be gone, or be more, when the document comes back.
   """
   def stored_view(%State{scroll: scroll} = state) do
     %{
       offset_x: scroll.offset_x,
-      offset_y: scroll.offset_y - filler_above(state),
+      offset_y: scroll.offset_y - filler_above(state) + collapsed_above(state),
       folds: state |> State.own_folds() |> MapSet.to_list()
     }
   end
@@ -2472,6 +2492,22 @@ defmodule ScenicWidgets.TextField.Reducer do
       end
     else
       0
+    end
+  end
+
+  # What the lines hidden above the view would add to its height.
+  defp collapsed_above(%State{} = state) do
+    alias ScenicWidgets.TextField.Renderer
+
+    case Decorations.collapsed(state.decorations) do
+      none when map_size(none) == 0 ->
+        0
+
+      collapsed ->
+        top = Renderer.display_to_source_line(state, top_row(state))
+
+        State.line_height(state) *
+          Enum.sum(for {first, %{count: count}} <- collapsed, first < top, do: count - 1)
     end
   end
 
