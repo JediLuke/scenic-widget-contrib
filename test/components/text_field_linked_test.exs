@@ -554,6 +554,18 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  test "folds that come from the store above the view leave its top line there" do
+    lines = code(100)
+    field = stored_field(lines, %{first_visible_line: 100})
+    assert offsets(field.left) == {0, 99 * 20}
+    # A field that is new hears of the document's folds with its first text.
+    field.show.("a", lines, %{pane_view: %{folds: [1, 4]}})
+    assert state(field.left).folds == MapSet.new([1, 4])
+    {row, 1} = Renderer.source_to_display_cursor(state(field.left), {100, 1})
+    assert row < 100
+    assert offsets(field.left) == {0, (row - 1) * 20}
+  end
+
   test "a view the caret took somewhere is stored too, and one that stayed is not" do
     lines = Enum.map(1..300, &"line #{&1}")
     field = stored_field(lines, %{focused: true})

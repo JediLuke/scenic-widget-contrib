@@ -1513,6 +1513,9 @@ defmodule ScenicWidgets.TextField do
           nil ->
             new_state
 
+          uuid when uuid == state.buffer_id and not cursor_or_content_changed? ->
+            Reducer.keep_top_line(new_state, state)
+
           uuid when uuid == state.buffer_id ->
             new_state
 
