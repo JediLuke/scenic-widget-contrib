@@ -76,19 +76,29 @@ defmodule ScenicWidgets.TextFieldDecorationsPerformanceTest do
 
   # {median_ms, median_ms} of two functions, their samples taken in turn.
   defp compare(plain, decorated, runs) do
-    samples =
-      for _ <- 1..runs do
-        for fun <- [plain, decorated] do
-          :erlang.garbage_collect()
-          {micros, _} = :timer.tc(fun)
-          micros
-        end
-      end
+    samples = for _ <- 1..runs, do: [time(plain), time(decorated)]
 
     [a, b] =
       Enum.zip_with(samples, fn column -> column |> Enum.sort() |> Enum.at(div(runs, 2)) end)
 
     {a / 1000, b / 1000}
+  end
+
+  # In a process with room enough never to collect garbage: a collection takes
+  # 5 ms here, and whether one falls inside a 7 ms sample is chance.
+  defp time(fun) do
+    test = self()
+
+    :erlang.spawn_opt(
+      fn ->
+        fun.()
+        :erlang.garbage_collect()
+        send(test, {:micros, elem(:timer.tc(fun), 0)})
+      end,
+      [:link, min_heap_size: 60_000_000]
+    )
+
+    receive do: ({:micros, micros} -> micros)
   end
 
   defp report(label, {plain, decorated}) do
