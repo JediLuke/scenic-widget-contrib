@@ -13,23 +13,30 @@ defmodule ScenicWidgets.OverviewStripTest do
     test "each is as far down the strip as its rows are in the document" do
       overview = %{rows: 100, marks: [mark(1, 10, :new, :a), mark(51, 50, :old, :b)]}
 
-      assert OverviewStrip.ticks(overview, 200) ==
+      assert OverviewStrip.ticks(overview, 200, 20) ==
                [
                  %{top: 0.0, bottom: 20.0, kind: :new, value: :a},
                  %{top: 100.0, bottom: 200.0, kind: :old, value: :b}
                ]
     end
 
+    test "a document shorter than the strip is not stretched: marks are beside their rows" do
+      overview = %{rows: 10, marks: [mark(3, 2, :new, :a)]}
+
+      assert OverviewStrip.ticks(overview, 400, 20) ==
+               [%{top: 40.0, bottom: 80.0, kind: :new, value: :a}]
+    end
+
     test "one line of a long document can still be seen, at the end of it too" do
       overview = %{rows: 50_000, marks: [mark(1, 1, :new, 1), mark(50_000, 1, :old, 2)]}
-      assert [first, last] = OverviewStrip.ticks(overview, 400)
+      assert [first, last] = OverviewStrip.ticks(overview, 400, 20)
       assert first.top == 0.0 and first.bottom == 3.0
       assert last.top == 397.0 and last.bottom == 400.0
     end
 
     test "there are never more of them than there is room for" do
       marks = for n <- 1..20_000, do: mark(2 * n, 1, Enum.random([:new, :old]), n)
-      ticks = OverviewStrip.ticks(%{rows: 40_001, marks: marks}, 600)
+      ticks = OverviewStrip.ticks(%{rows: 40_001, marks: marks}, 600, 20)
       assert length(ticks) <= 600
 
       for [a, b] <- Enum.chunk_every(ticks, 2, 1, :discard), do: assert(b.top >= a.bottom)
@@ -38,14 +45,14 @@ defmodule ScenicWidgets.OverviewStripTest do
 
     test "a point is nearest to one mark, and to none when there are none" do
       overview = %{rows: 100, marks: [mark(10, 1, :new, :a), mark(90, 1, :old, :b)]}
-      ticks = OverviewStrip.ticks(overview, 100)
+      ticks = OverviewStrip.ticks(overview, 100, 20)
       assert OverviewStrip.nearest(ticks, 0).value == :a
       assert OverviewStrip.nearest(ticks, 45).value == :a
       assert OverviewStrip.nearest(ticks, 55).value == :b
       assert OverviewStrip.nearest(ticks, 99).value == :b
       assert OverviewStrip.nearest([], 50) == nil
-      assert OverviewStrip.ticks(nil, 100) == []
-      assert OverviewStrip.ticks(%{rows: 0, marks: []}, 100) == []
+      assert OverviewStrip.ticks(nil, 100, 20) == []
+      assert OverviewStrip.ticks(%{rows: 0, marks: []}, 100, 20) == []
     end
   end
 
@@ -86,7 +93,7 @@ defmodule ScenicWidgets.OverviewStripTest do
         marks: [mark(10, 1, :new, 10), mark(90, 1, :old, 88)]
       })
 
-      data = %{frame: frame(200), source: @source, colors: colors({1, 2, 3})}
+      data = %{frame: frame(200), row_height: 20, source: @source, colors: colors({1, 2, 3})}
       name = :"overview_#{System.unique_integer([:positive])}"
 
       {:ok, _} =
@@ -180,7 +187,10 @@ defmodule ScenicWidgets.OverviewStripTest do
 
     test "it can be given another size and other colours", %{host: host, strip: strip} do
       :ok =
-        GenServer.call(host, {:put, {:update, %{frame: frame(100), colors: colors({7, 7, 7})}}})
+        GenServer.call(
+          host,
+          {:put, {:update, %{frame: frame(100), row_height: 20, colors: colors({7, 7, 7})}}}
+        )
 
       eventually(fn -> {7, 7, 7} in fills(strip) end)
       assert List.last(assigns(strip).ticks).bottom <= 100
