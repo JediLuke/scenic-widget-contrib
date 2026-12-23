@@ -2353,7 +2353,13 @@ defmodule ScenicWidgets.TextField.Reducer do
     |> resize_mark_column(state)
     |> update_scroll_content_size()
     |> hold_anchor(anchor)
+    |> keep_anchor(held_anchor(state))
   end
+
+  # Wherever this has left the view, it is not the user who left the line that was
+  # at its top: `keep_top_line/2` can still go back to it.
+  defp keep_anchor(state, nil), do: state
+  defp keep_anchor(state, held), do: rest_on_anchor(state, held)
 
   # Filler above the view would push the text under the reader's eyes down.
   # What stays at its height is the caret's row while the caret is in use and

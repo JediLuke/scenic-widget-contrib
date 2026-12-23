@@ -155,6 +155,37 @@ defmodule ScenicWidgets.TextField.DecorationsTest do
       refute Renderer.fold_placeholder_row?(folded, 4)
     end
 
+    # Collapsed, the document may be no longer than the view, which is then at 0.
+    # That was not the user's doing, whichever goes first: the decorations or the
+    # settings that came with them.
+    test "the line at the top is still known when the lines above it are no longer collapsed" do
+      lines = for n <- 1..200, do: "line #{n}"
+      open = state(lines)
+      offset = 94 * State.line_height(open) + 3
+      open = %{open | scroll: %{open.scroll | offset_y: offset}}
+      laid_out = Reducer.keep_top_line(open, open)
+      assert {{95, 1}, 3, ^offset} = laid_out.top_anchor
+
+      collapsed =
+        Reducer.put_decorations(laid_out, %{
+          fill: %{},
+          line_bg: %{},
+          ranges: %{},
+          marks: %{},
+          line_count: 200,
+          collapsed: %{
+            1 => %{count: 110, label: "110 lines"},
+            120 => %{count: 81, label: "81 lines"}
+          }
+        })
+
+      assert collapsed.scroll.offset_y == 0
+
+      shown = Reducer.put_decorations(collapsed, nil)
+      again = Reducer.keep_top_line(shown, shown)
+      assert trunc(again.scroll.offset_y / State.line_height(again)) + 1 == 95
+    end
+
     test "with word wrap: filler sits before the line's first row only" do
       lines = ["one", "alpha beta gamma delta epsilon zeta", "three"]
 
