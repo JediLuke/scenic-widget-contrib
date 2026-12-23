@@ -1479,8 +1479,6 @@ defmodule ScenicWidgets.TextField do
             ),
           else: new_folds
 
-      revealed? = revealed_folds != new_folds
-
       new_state =
         if state.folding,
           do: %{new_state | folds: revealed_folds},
@@ -1606,7 +1604,8 @@ defmodule ScenicWidgets.TextField do
           true -> State.ensure_cursor_visible(new_state)
         end
 
-      if folds_follow_edit? or revealed?, do: maybe_persist_view(state, new_state)
+      # Another document's view is the one it was stored with.
+      if not buffer_switched?, do: maybe_persist_view(state, new_state)
       update_scene(scene, state, new_state, if(buffer_switched?, do: :document, else: :user))
     else
       {:noreply, scene}

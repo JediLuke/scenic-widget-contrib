@@ -554,6 +554,21 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  test "a view the caret took somewhere is stored too, and one that stayed is not" do
+    lines = Enum.map(1..300, &"line #{&1}")
+    field = stored_field(lines, %{focused: true})
+    field.show.("a", lines, %{cursor: %{line: 200, col: 1}})
+    :sys.get_state(field.left)
+    :sys.get_state(field.store)
+    {0, y} = offsets(field.left)
+    assert y > 0
+    assert [%{offset_y: ^y}] = views()
+    field.show.("a", lines, %{cursor: %{line: 199, col: 1}})
+    :sys.get_state(field.left)
+    :sys.get_state(field.store)
+    assert views() == []
+  end
+
   describe "a linked field, unfocused," do
     test "keeps its top line when the decorations go: there is nothing to be level with" do
       pair = start_pair(%{initial_cursor: {1, 1}})
