@@ -474,9 +474,10 @@ defmodule ScenicWidgets.Menu.Dropdown do
 
       # A Tree is one row holding many, so lighting the row would light the
       # whole tree when the pointer is on one node of it. Its nodes carry
-      # their own highlight instead.
+      # their own highlight instead. A row that cannot be chosen, a section's
+      # heading among them, does not light either.
       bg_color =
-        if is_hovered and not match?(%Model.Tree{}, item) and
+        if is_hovered and Model.item_enabled?(item) and not match?(%Model.Tree{}, item) and
              not match?(%Model.Select{}, item),
            do: theme.item_hover_bg,
            else: :clear
@@ -556,9 +557,10 @@ defmodule ScenicWidgets.Menu.Dropdown do
 
               true ->
                 text_x =
-                  if Map.get(item, :flush_left?, false) or not has_any_toggle_items?(items),
-                    do: 8,
-                    else: checkmark_width
+                  if match?(%Model.Section{}, item) or Map.get(item, :flush_left?, false) or
+                       not has_any_toggle_items?(items),
+                     do: 8,
+                     else: checkmark_width
 
                 shortcut_right = row_width - 8
                 column_gap = Map.get(theme, :dropdown_column_gap, 24)
@@ -760,7 +762,9 @@ defmodule ScenicWidgets.Menu.Dropdown do
       text_base: :middle,
       translate: {text_x, center_y}
     )
-    |> Primitives.line({{text_x + text_width + 1, center_y - fs / 2}, {text_x + text_width + 1, center_y + fs / 2}},
+    |> Primitives.line(
+      {{text_x + text_width + 1, center_y - fs / 2},
+       {text_x + text_width + 1, center_y + fs / 2}},
       id: {:stepper_caret, stepper.id},
       stroke: {1, text_color}
     )
@@ -922,7 +926,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
     segments = Model.segments(seg)
     count = length(segments)
 
-    track_width = segmented_track_width(count, theme)
+    track_width = segmented_track_width(seg, theme)
     track_x = row_width - track_width - 8
     track_height = row_height - 8
     seg_width = track_width / count
@@ -980,7 +984,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
   def segment_bounds(%Model.Segmented{} = seg, row_bounds, theme) do
     segments = Model.segments(seg)
     count = length(segments)
-    track_width = segmented_track_width(count, theme)
+    track_width = segmented_track_width(seg, theme)
     track_x = row_bounds.x + row_bounds.width - track_width - 8
     seg_width = track_width / count
     row_height = theme.dropdown_item_height
@@ -998,8 +1002,16 @@ defmodule ScenicWidgets.Menu.Dropdown do
     end)
   end
 
-  defp segmented_track_width(count, theme),
-    do: round(count * 5 * theme.dropdown_font_size * 0.6 + count * 12)
+  @doc """
+  How wide a `Segmented` row's control is: every choice as wide as the longest
+  label, and never narrower than five characters.
+  """
+  def segmented_track_width(%Model.Segmented{} = seg, theme) do
+    segments = Model.segments(seg)
+    count = length(segments)
+    chars = segments |> Enum.map(fn {_value, label} -> String.length(label) end) |> Enum.max()
+    round(count * max(chars, 5) * theme.dropdown_font_size * 0.6 + count * 12)
+  end
 
   @doc """
   Which choice a click on a `Segmented` row landed on.
@@ -1010,7 +1022,7 @@ defmodule ScenicWidgets.Menu.Dropdown do
   def segmented_hit(%Model.Segmented{} = seg, {x, _y}, row_width, theme) do
     segments = Model.segments(seg)
     count = length(segments)
-    track_width = segmented_track_width(count, theme)
+    track_width = segmented_track_width(seg, theme)
     track_x = row_width - track_width - 8
 
     cond do

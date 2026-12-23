@@ -374,6 +374,22 @@ defmodule ScenicWidgets.IconMenu.Reducer do
     end
   end
 
+  # A click on a choice sets it; one on the label, or on the choice already in
+  # force, changes nothing. The menu stays open, as for a toggle.
+  defp activate_item(state, %ScenicWidgets.Menu.Model.Segmented{} = seg, item_id, {x, y}) do
+    bounds = state.dropdown_bounds[state.active_menu].items[item_id]
+    local = {x - bounds.x, y - bounds.y}
+
+    case Dropdown.segmented_hit(seg, local, bounds.width, state.theme) do
+      value when value in [nil, seg.value] ->
+        {:noop, state}
+
+      value ->
+        {:menu_value_changed, item_id, value,
+         replace_and_recalculate(state, item_id, %{seg | value: value})}
+    end
+  end
+
   # The wheel inside an open dropdown scrolls the DROPDOWN, whatever it is
   # over. It used to ask first whether the pointer was on an expanded Tree or
   # Select and wind that row's own offset instead — which meant the same

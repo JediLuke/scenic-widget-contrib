@@ -434,6 +434,23 @@ defmodule ScenicWidgets.IconMenu.State do
         0
       end
 
+    # The same for a row with a choice drawn at its right: its own label, and
+    # its own control. Per row, because those two are what share the line.
+    choice_width =
+      items
+      |> Enum.map(fn
+        %ScenicWidgets.Menu.Model.Segmented{} = seg ->
+          text_width(seg.label, font_opts) + gap +
+            ScenicWidgets.Menu.Dropdown.segmented_track_width(seg, theme)
+
+        %ScenicWidgets.Menu.Model.Select{} = select ->
+          text_width(select.label, font_opts) + gap + (select.option_width || 76)
+
+        _other ->
+          0
+      end)
+      |> Enum.max(fn -> 0 end)
+
     # And room for the scrollbar, on a menu long enough to need one. Without
     # this the bar is drawn INTO the width that was measured for the labels, so
     # a menu truncates its own text at exactly the size that makes it scroll —
@@ -442,7 +459,7 @@ defmodule ScenicWidgets.IconMenu.State do
 
     chrome = 2 * theme.dropdown_padding + leading_space + 8 + bar
 
-    content = label_width + max(shortcut_space, stepper_space) + chrome
+    content = max(label_width + max(shortcut_space, stepper_space), choice_width) + chrome
     min(max(minimum, ceil(content)), max(minimum, maximum))
   end
 

@@ -220,6 +220,8 @@ defmodule ScenicWidgets.IconMenu do
       |> assign(state: new_state, graph: graph)
       |> push_graph(graph)
 
+    # The new menus may have other rows, or the same ones somewhere else.
+    register_semantic_elements(scene, new_state)
     {:noreply, scene}
   end
 
@@ -316,6 +318,10 @@ defmodule ScenicWidgets.IconMenu do
       scene
       |> assign(state: new_state, graph: graph)
       |> push_graph(graph)
+
+    # A Select that opened, or a panel that scrolled, moved the rows below.
+    if new_state.dropdown_bounds != old_state.dropdown_bounds,
+      do: register_semantic_elements(scene, new_state)
 
     notify_dropdown_state(scene, old_state, new_state)
 
@@ -506,6 +512,25 @@ defmodule ScenicWidgets.IconMenu do
                 item_bounds.width,
                 item_bounds.height
               )
+
+              # Each choice of a segmented row by name too, as "<row>_<value>".
+              with %ScenicWidgets.Menu.Model.Segmented{} = seg <-
+                     Enum.find(menu.items, &(State.get_item_id(&1) == item_id)) do
+                for {value, label, b} <-
+                      ScenicWidgets.Menu.Dropdown.segment_bounds(seg, item_bounds, state.theme) do
+                  register_menu_item(
+                    viewport,
+                    scene_name,
+                    "#{item_id}_#{value}",
+                    label,
+                    menu_id_str,
+                    offset_x + b.x,
+                    offset_y + b.y,
+                    b.width,
+                    b.height
+                  )
+                end
+              end
             end)
         end
       end)
