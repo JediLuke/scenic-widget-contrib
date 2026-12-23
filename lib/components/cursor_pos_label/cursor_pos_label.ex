@@ -13,10 +13,13 @@ defmodule ScenicWidgets.CursorPosLabel do
 
       %{
         frame:  %Widgex.Frame{},   # required — label area (text right-aligned)
-        source: atom,              # required — Scenic.PubSub source of buffer snapshots
+        source: atom | nil,        # required — Scenic.PubSub source of buffer snapshots;
+                                   #   nil says nothing, for when no text is on show
         font: %{name: atom, size: number} | nil,   # optional (default :roboto 13)
         color: color | nil         # optional (default dim grey)
       }
+
+  The host can put `{:set_source, source}` to have it follow another document.
 
   Snapshots are expected to carry `cursor: %{line: l, col: c}` (the Quillex
   `BufState` shape), or `cursor: nil` before one has been placed.
@@ -63,7 +66,8 @@ defmodule ScenicWidgets.CursorPosLabel do
         font: font,
         color: color,
         background: background,
-        cursor: {1, 1}
+        source: data.source,
+        cursor: if(data.source, do: {1, 1})
       )
 
     graph = render(scene.assigns)
@@ -71,12 +75,15 @@ defmodule ScenicWidgets.CursorPosLabel do
 
     # Subscribing re-delivers the source's retained snapshot, so the label
     # is correct immediately even if it was created mid-session.
-    Scenic.PubSub.subscribe(data.source)
+    if data.source, do: Scenic.PubSub.subscribe(data.source)
 
     {:ok, scene}
   end
 
-  def handle_info({{Scenic.PubSub, :data}, {_source, buf_state, _ts}}, scene) do
+  def handle_info(
+        {{Scenic.PubSub, :data}, {source, buf_state, _ts}},
+        %{assigns: %{source: source}} = scene
+      ) do
     cursor =
       case buf_state do
         # A buffer that has not placed its cursor yet — keep showing the
@@ -97,6 +104,10 @@ defmodule ScenicWidgets.CursorPosLabel do
     end
   end
 
+  # Sent before this stopped following it.
+  def handle_info({{Scenic.PubSub, :data}, {_left_source, _buf_state, _ts}}, scene),
+    do: {:noreply, scene}
+
   def handle_info({{Scenic.PubSub, :registered}, _}, scene), do: {:noreply, scene}
   def handle_info({{Scenic.PubSub, :unregistered}, _}, scene), do: {:noreply, scene}
 
@@ -110,6 +121,18 @@ defmodule ScenicWidgets.CursorPosLabel do
   end
 
   def handle_input(_input, _context, scene), do: {:noreply, scene}
+
+  def handle_put({:set_source, source}, %{assigns: %{source: source}} = scene),
+    do: {:noreply, scene}
+
+  def handle_put({:set_source, source}, scene) when is_atom(source) do
+    if scene.assigns.source, do: Scenic.PubSub.unsubscribe(scene.assigns.source)
+
+    scene = assign(scene, source: source, cursor: if(source, do: {1, 1}))
+    graph = render(scene.assigns)
+    if source, do: Scenic.PubSub.subscribe(source)
+    {:noreply, scene |> assign(graph: graph) |> push_graph(graph)}
+  end
 
   # Repaint: `%{color: _, background: _}`, either key optional.
   def handle_put({:set_theme, theme}, scene) when is_map(theme) do
@@ -129,7 +152,7 @@ defmodule ScenicWidgets.CursorPosLabel do
     {:noreply, scene |> assign(graph: graph) |> push_graph(graph)}
   end
 
-  defp render(%{frame: frame, font: font, color: color, cursor: {line, col}} = assigns) do
+  defp render(%{frame: frame, font: font, color: color} = assigns) do
     %{size: %{width: w, height: h}} = frame
 
     # Centred, not right-aligned. Right-aligning pinned the text 8px off the
@@ -142,7 +165,7 @@ defmodule ScenicWidgets.CursorPosLabel do
       id: :cursor_pos_background,
       input: [:cursor_button]
     )
-    |> text("Ln #{line}, Col #{col}",
+    |> text(position(assigns.cursor),
       translate: {w / 2, h / 2 + font.size / 3},
       text_align: :center,
       font: font.name,
@@ -151,4 +174,7 @@ defmodule ScenicWidgets.CursorPosLabel do
       id: :cursor_pos_text
     )
   end
+
+  defp position(nil), do: ""
+  defp position({line, col}), do: "Ln #{line}, Col #{col}"
 end
