@@ -329,7 +329,7 @@ defmodule ScenicWidgets.TextField do
     # guaranteeing that exactly the most recently focused TextField receives
     # typed characters. Scenic keeps captures as a stack, so releasing on blur
     # naturally restores the previous field.
-    if state.focused and state.editable, do: capture_input(scene, :codepoint)
+    if state.focused, do: capture_typing(scene, state)
 
     # Note: We don't use capture_input here because it steals input globally,
     # preventing shortcuts like space+k from reaching RootScene.
@@ -1030,23 +1030,29 @@ defmodule ScenicWidgets.TextField do
   # panes can hold the keyboard at once and every keystroke is typed twice —
   # once into the document, once into a search field.
   defp announce_focus_taken(scene, %State{focused: false}, %State{focused: true} = new_state) do
-    if new_state.editable, do: capture_input(scene, :codepoint)
+    capture_typing(scene, new_state)
     send_parent_event(scene, {:focus_taken, new_state.id})
   end
 
   defp announce_focus_taken(_scene, _old_state, _new_state), do: :ok
 
+  # In external mode the host hands this field its input (`{:user_input, input}`
+  # casts); taking the characters as well would deliver them out of order.
+  defp capture_typing(_scene, %State{input_mode: :external}), do: :ok
+  defp capture_typing(_scene, %State{editable: false}), do: :ok
+  defp capture_typing(scene, %State{}), do: capture_input(scene, :codepoint)
+
   def handle_put(:focus, scene) do
     # Focus the text field
     state = State.focus(scene.assigns.state)
-    if state.editable, do: capture_input(scene, :codepoint)
+    capture_typing(scene, state)
     update_scene(scene, scene.assigns.state, state)
   end
 
   def handle_put(:blur, scene) do
     # Blur the text field
     state = State.blur(scene.assigns.state)
-    if state.editable, do: release_input(scene, :codepoint)
+    if state.editable and state.input_mode != :external, do: release_input(scene, :codepoint)
     update_scene(scene, scene.assigns.state, state)
   end
 
