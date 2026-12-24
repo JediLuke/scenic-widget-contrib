@@ -22,6 +22,8 @@ defmodule ScenicWidgets.RowPane do
     * `:theme` — merged over `State.default_theme/0`. `:tones` maps the tone
       atoms used in the model to `{r, g, b}`; `:text`, `:dim` and `:heading`
       exist already. Colours are `{r, g, b}`; the font must be monospaced
+    * `:tag` — what its events and the names of its parts begin with, `:row_pane`
+      unless said: for a host with more than one pane to tell them apart
     * `:focused`, `:filter_text` — how it starts (`false`, `""`)
 
   ## The model
@@ -33,6 +35,8 @@ defmodule ScenicWidgets.RowPane do
         header: %{
           lines: [%{text: "Title", tone: :text, id: nil}],   # with an id: clickable
                  # `parts: [{"one", :a}, {" and ", nil}]` too: each with an id of its own
+          # Buttons with words on them, under the lines. This key may be left out.
+          actions: [%{id: :go, label: "Go", tone: :text, enabled?: true, tooltip: nil}],
           close?: true,
           filter: nil | %{placeholder: "filter…"},
           buttons: [%{id: :tree, glyph: "≡", tooltip: "Show as a tree", active?: false}]
@@ -70,12 +74,14 @@ defmodule ScenicWidgets.RowPane do
 
   ## Events out
 
+  With another `:tag` they begin with that.
+
     * `{:row_pane, :activate, id}` — a leaf clicked, or Enter
     * `{:row_pane, :preview, id}` — Space on a leaf
     * `{:row_pane, :toggle, id}` — a branch clicked, or Enter, Space, Left, Right
     * `{:row_pane, :check, id, boolean}` — the value asked for
     * `{:row_pane, :action, row_id, action_id}`
-    * `{:row_pane, :header, id}` — a header line or button, or the empty
+    * `{:row_pane, :header, id}` — a header line, action or button, or the empty
       message's action
     * `{:row_pane, :filter_changed, text}`
     * `{:row_pane, :close}`, `{:row_pane, :escape}`
@@ -337,7 +343,7 @@ defmodule ScenicWidgets.RowPane do
 
   defp settle({state, events}, scene) do
     scene = redraw(scene, state)
-    Enum.each(events, &send_parent_event(scene, Tuple.insert_at(&1, 0, :row_pane)))
+    Enum.each(events, &send_parent_event(scene, Tuple.insert_at(&1, 0, state.tag)))
     scene
   end
 
@@ -375,7 +381,7 @@ defmodule ScenicWidgets.RowPane do
     do: {:noreply, scene.assigns.state |> Reducer.filter(text) |> settle(scene)}
 
   def handle_event({:clipboard_error, operation, reason}, _from, scene) do
-    send_parent_event(scene, {:row_pane, :clipboard_error, operation, reason})
+    send_parent_event(scene, {scene.assigns.state.tag, :clipboard_error, operation, reason})
     {:noreply, scene}
   end
 
@@ -413,13 +419,14 @@ defmodule ScenicWidgets.RowPane do
   as `:row_pane_row_<id>`, `:row_pane_toggle_<id>`, `:row_pane_check_<id>` and
   `:row_pane_action_<action_id>_<id>`. The parts of a tuple id are joined by
   `_`; a name past an atom's 255 characters is shortened as SearchPane's are.
+  A pane with another `:tag` has names that begin with that.
   """
-  def semantic_id(:close), do: :row_pane_close
-  def semantic_id(:filter), do: :row_pane_filter
-  def semantic_id({kind, id}), do: name("row_pane_#{kind}_#{text(id)}")
+  def semantic_id(tag \\ :row_pane, part)
+  def semantic_id(tag, part) when part in [:close, :filter], do: name("#{tag}_#{part}")
+  def semantic_id(tag, {kind, id}), do: name("#{tag}_#{kind}_#{text(id)}")
 
-  def semantic_id({:action, id, action_id}),
-    do: name("row_pane_action_#{text(action_id)}_#{text(id)}")
+  def semantic_id(tag, {:action, id, action_id}),
+    do: name("#{tag}_action_#{text(action_id)}_#{text(id)}")
 
   defp name(text), do: SearchPane.path_atom(text)
 
@@ -476,7 +483,7 @@ defmodule ScenicWidgets.RowPane do
   defp header_names(state) do
     for %{x: x, y: y, w: w, h: h} = widget <- State.header_widgets(state),
         {id, label, value} <- header_name(widget, state),
-        do: {semantic_id(id), x, y, w, h, label, value}
+        do: {semantic_id(state.tag, id), x, y, w, h, label, value}
   end
 
   defp header_name(%{id: :close}, _state), do: [{:close, "Close", nil}]
@@ -484,6 +491,9 @@ defmodule ScenicWidgets.RowPane do
 
   defp header_name(%{id: {:button, id}, button: b}, _),
     do: [{{:header, id}, b.tooltip, b.active?}]
+
+  defp header_name(%{id: {:action, id}, action: a}, _),
+    do: [{{:header, id}, a.label, a.enabled?}]
 
   defp header_name(%{line: %{id: nil}}, _state), do: []
   defp header_name(%{line: line}, _state), do: [{{:header, line.id}, line.text, nil}]
@@ -493,7 +503,7 @@ defmodule ScenicWidgets.RowPane do
 
     case State.empty_layout(state) do
       %{action: %{id: {:button, id}} = a} ->
-        [{semantic_id({:header, id}), a.x, top + a.y, a.w, a.h, a.label, nil}]
+        [{semantic_id(state.tag, {:header, id}), a.x, top + a.y, a.w, a.h, a.label, nil}]
 
       _ ->
         []
@@ -517,10 +527,13 @@ defmodule ScenicWidgets.RowPane do
     badge = row.badge && row.badge.text
 
     part = fn id, rect, label, value ->
-      {semantic_id(id), rect.x, y + rect.y, rect.w, rect.h, label, value}
+      {semantic_id(state.tag, id), rect.x, y + rect.y, rect.w, rect.h, label, value}
     end
 
-    [{semantic_id({:row, row.id}), 0, y, state.frame.size.width, height, row.label, badge}] ++
+    [
+      {semantic_id(state.tag, {:row, row.id}), 0, y, state.frame.size.width, height, row.label,
+       badge}
+    ] ++
       if(layout.toggle,
         do: [part.({:toggle, row.id}, layout.toggle, "Expand or collapse", row.expanded?)],
         else: []

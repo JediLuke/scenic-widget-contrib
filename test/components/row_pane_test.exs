@@ -278,6 +278,41 @@ defmodule ScenicWidgets.RowPaneTest do
       assert Enum.all?(narrow, &(&1.x + &1.w <= 125))
     end
 
+    test "actions with words on them stand under the lines, as many beside each other as fit" do
+      actions =
+        for {id, label, enabled?} <- [
+              {:good, "Good", true},
+              {:bad, "Bad", true},
+              {:skip, "Skip", false},
+              {:run, "Run a command at each…", true}
+            ],
+            do: %{id: id, label: label, tone: :text, enabled?: enabled?, tooltip: nil}
+
+      header = %{bare() | lines: [%{text: "Title", tone: :text, id: nil}]}
+      with_actions = &pane(%{model(rows(1..3)) | header: Map.put(header, :actions, &1)})
+      state = with_actions.(actions)
+      widgets = for %{id: {:action, _}} = w <- State.header_widgets(state), do: w
+      assert Enum.map(widgets, & &1.id) == for(a <- actions, do: {:action, a.id})
+
+      # The last has no room left beside the others.
+      [good, bad, skip, run] = widgets
+      assert good.y == bad.y and bad.y == skip.y
+      assert run.y >= good.y + good.h
+      assert run.x == good.x
+      for w <- widgets, do: assert(w.x + w.w <= 300 - state.theme.padding)
+      assert State.header_height(state) >= run.y + run.h
+      assert State.header_height(state) > State.header_height(with_actions.([]))
+      without = pane(model(rows(1..3), %{header: header}))
+      assert State.header_height(with_actions.([])) == State.header_height(without)
+
+      middle = fn w -> {w.x + w.w / 2, w.y + w.h / 2} end
+      assert {_, [{:header, :good}]} = click(state, middle.(good))
+      assert {_, [{:header, :run}]} = click(state, middle.(run))
+      # One that cannot be done now does nothing.
+      assert {_, []} = click(state, middle.(skip))
+      for a <- actions, do: assert(a.label in texts(state))
+    end
+
     test "nothing in the header overlaps, in a narrow pane or a wide one" do
       for width <- [160, 300, 900] do
         frame = Frame.new(%{pin: {0, 0}, size: {width, 400}})

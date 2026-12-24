@@ -190,6 +190,31 @@ defmodule ScenicWidgets.RowPaneLiveTest do
     assert entry(ctx, :"row_pane_row_lib/a.ex").value == "M"
   end
 
+  test "of two panes each is told by its own tag, in what it says and what it is called" do
+    header = %{
+      bare()
+      | lines: [%{text: "Path", tone: :dim, id: :path}],
+        close?: true
+    }
+
+    go = %{id: :go, label: "Go", tone: :text, enabled?: true, tooltip: "Off it goes"}
+    model = model(rows(1..3), %{header: Map.put(header, :actions, [go])})
+    ctx = start(model, %{tag: :other})
+
+    for {name, event} <- [
+          {:other_row_2, {:other, :activate, 2}},
+          {:other_header_go, {:other, :header, :go}},
+          {:other_header_path, {:other, :header, :path}},
+          {:other_close, {:other, :close}}
+        ] do
+      click_name(ctx, name)
+      assert Enum.reject(events(), &(&1 == {:focus_taken, :my_rows})) == [event]
+    end
+
+    refute named?(ctx, :row_pane_row_2)
+    assert entry(ctx, :other_header_go).label == "Go"
+  end
+
   test "an action's key acts on the row under the cursor, and only with its modifiers" do
     drop = %{id: :drop, glyph: "x", tooltip: "Drop it", key: :key_k}
     rows = [row(1, %{actions: [drop]}), row(2, %{actions: [drop]}), row(3)]

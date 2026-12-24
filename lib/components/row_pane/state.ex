@@ -54,6 +54,8 @@ defmodule ScenicWidgets.RowPane.State do
 
   defstruct [
     :id,
+    # What its events and the names of its parts begin with.
+    :tag,
     :frame,
     :theme,
     :scroll,
@@ -98,6 +100,7 @@ defmodule ScenicWidgets.RowPane.State do
 
     %__MODULE__{
       id: id,
+      tag: Map.get(data, :tag, :row_pane),
       frame: frame,
       theme: theme,
       advance: advance(theme),
@@ -122,6 +125,8 @@ defmodule ScenicWidgets.RowPane.State do
         } = model
       )
       when is_list(rows) and is_boolean(busy?) do
+    header = Map.put_new(header, :actions, [])
+
     %{state | header: header, empty: empty, busy?: busy?, check_key: Map.get(model, :check_key)}
     |> put_rows(rows)
     |> find_first_match()
@@ -291,7 +296,7 @@ defmodule ScenicWidgets.RowPane.State do
   @doc """
   The header's rectangles, in the pane's own coordinates. Each is
   `%{id:, x:, y:, w:, h:}` with whatever it was described by; ids are
-  `:close`, `:filter`, `{:line, index}` and `{:button, id}`. A line in parts has
+  `:close`, `:filter`, `{:line, index}`, `{:action, id}` and `{:button, id}`. A line in parts has
   one for each, `{:line, {index, part}}`.
   """
   def header_widgets(%__MODULE__{header: header, theme: theme, frame: frame} = state) do
@@ -311,7 +316,25 @@ defmodule ScenicWidgets.RowPane.State do
           widget <- line_widgets(state, line, i, room, font_size),
           do: widget
 
-    close ++ lines ++ controls(state, right)
+    close ++ lines ++ header_actions(state) ++ controls(state, right)
+  end
+
+  # Beside each other for as long as there is room, and then in another row.
+  defp header_actions(%__MODULE__{header: header, theme: theme} = state) do
+    right = state.frame.size.width - theme.padding
+    h = theme.row_height + 4
+
+    {widgets, _end} =
+      Enum.map_reduce(header.actions, {theme.padding, lines_end(state)}, fn action, {x, y} ->
+        w = min(text_width(state, action.label, theme.font_size) + 16, right - theme.padding)
+
+        {x, y} =
+          if x > theme.padding and x + w > right, do: {theme.padding, y + h + 4}, else: {x, y}
+
+        {%{id: {:action, action.id}, action: action, x: x, y: y, w: w, h: h}, {x + w + 4, y}}
+      end)
+
+    widgets
   end
 
   # Each part of a line starts where the one before it ends, and what there is
@@ -379,14 +402,23 @@ defmodule ScenicWidgets.RowPane.State do
     filter ++ buttons
   end
 
-  defp controls_y(%__MODULE__{header: header, theme: theme}) do
+  defp controls_y(%__MODULE__{} = state) do
+    case List.last(header_actions(state)) do
+      nil -> lines_end(state)
+      last -> last.y + last.h + 6
+    end
+  end
+
+  defp lines_end(%__MODULE__{header: header, theme: theme}) do
     lines = max(length(header.lines), if(header.close?, do: 1, else: 0))
     theme.padding + lines * theme.row_height + if(lines == 0, do: 0, else: 4)
   end
 
   @doc "Where the rows begin. A header with nothing in it takes no room."
-  def header_height(%__MODULE__{header: %{lines: [], close?: false, filter: nil, buttons: []}}),
-    do: 0
+  def header_height(%__MODULE__{
+        header: %{lines: [], close?: false, filter: nil, buttons: [], actions: []}
+      }),
+      do: 0
 
   def header_height(%__MODULE__{header: %{filter: nil, buttons: []}} = state),
     do: controls_y(state) + 2
@@ -543,6 +575,8 @@ defmodule ScenicWidgets.RowPane.State do
   defp header_target(%{id: {:line, _}, line: %{id: nil}}), do: nil
   defp header_target(%{id: {:line, _}, line: %{id: id}}), do: {:header, id}
   defp header_target(%{id: {:button, id}}), do: {:header, id}
+  defp header_target(%{id: {:action, _}, action: %{enabled?: false}}), do: nil
+  defp header_target(%{id: {:action, id}}), do: {:header, id}
   defp header_target(%{id: id}), do: id
   defp header_target(nil), do: nil
 

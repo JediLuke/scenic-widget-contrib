@@ -223,6 +223,27 @@ defmodule ScenicWidgets.RowPane.Renderer do
     graph |> box(w, fill) |> glyph(button.glyph, w, theme.button_text, theme.font_size)
   end
 
+  defp render_widget(graph, %{id: {:action, id}, action: action} = w, state) do
+    %{theme: theme} = state
+    hovered? = state.hovered == {:header, id}
+    size = theme.font_size
+    label = State.clip(action.label, w.w - 8, State.advance_px(state, size))
+
+    if action.enabled? do
+      graph
+      |> box(w, if(hovered?, do: theme.button_active, else: theme.button_background))
+      |> centred(label, w, tone(state, action.tone), size)
+    else
+      # Its place is kept, for the others not to move when it can be done again.
+      graph
+      |> Primitives.rrect({w.w - 1, w.h - 1, @radius},
+        stroke: {1, theme.border},
+        translate: {w.x + 0.5, w.y + 0.5}
+      )
+      |> centred(label, w, theme.dim_text, size)
+    end
+  end
+
   defp box(graph, w, fill),
     do: Primitives.rrect(graph, {w.w, w.h, @radius}, fill: fill, translate: {w.x, w.y})
 
@@ -553,9 +574,10 @@ defmodule ScenicWidgets.RowPane.Renderer do
   end
 
   defp tooltip_for(%State{hovered: {:header, id}} = state) do
-    case Enum.find(State.header_widgets(state), &(&1.id == {:button, id})) do
-      nil -> nil
-      w -> {w.button.tooltip, w}
+    case Enum.find(State.header_widgets(state), &(&1.id in [{:button, id}, {:action, id}])) do
+      %{button: %{tooltip: text}} = w -> {text, w}
+      %{action: %{tooltip: text}} = w when text != nil -> {text, w}
+      _none -> nil
     end
   end
 
