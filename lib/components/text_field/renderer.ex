@@ -583,14 +583,9 @@ defmodule ScenicWidgets.TextField.Renderer do
   defp annotation_panel(graph, state, line, tip, content_width) do
     size = State.annotation_font_size(state) + 1
     char = State.char_width(state) * size / state.font.size
-    room = max(content_width - 40, 40)
-    fits = max(trunc(room / char), 1)
-
-    tip =
-      for text <- tip,
-          do:
-            if(String.length(text) > fits, do: String.slice(text, 0, fits - 1) <> "…", else: text)
-
+    # Not wider than is easily read, however wide the text is.
+    room = trunc(max(content_width - 40, 40) / char)
+    tip = Annotations.fold(tip, room |> max(1) |> min(90))
     width = (tip |> Enum.map(&String.length/1) |> Enum.max()) * char + 20
     step = size * 1.35
     height = length(tip) * step + 14

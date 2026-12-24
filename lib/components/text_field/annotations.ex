@@ -109,6 +109,28 @@ defmodule ScenicWidgets.TextField.Annotations do
     }
   end
 
+  @doc "The lines of a tip, each folded at a space into rows of at most `room` characters."
+  @spec fold([String.t()], pos_integer()) :: [String.t()]
+  def fold(lines, room), do: Enum.flat_map(lines, &fold_line(&1, room, []))
+
+  defp fold_line(line, room, rows) do
+    if String.length(line) <= room do
+      Enum.reverse([line | rows])
+    else
+      # A space just past the room ends a row that fills it.
+      {row, _rest} = String.split_at(line, room + 1)
+
+      at =
+        case :binary.matches(row, " ") do
+          [_ | _] = spaces when spaces != [{0, 1}] -> spaces |> List.last() |> elem(0)
+          _none -> line |> String.slice(0, room) |> byte_size()
+        end
+
+      <<row::binary-size(^at), rest::binary>> = line
+      fold_line(String.trim_leading(rest, " "), room, [row | rows])
+    end
+  end
+
   defp joined(runs) do
     runs
     |> Enum.reduce([], fn

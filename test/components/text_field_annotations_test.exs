@@ -50,6 +50,13 @@ defmodule ScenicWidgets.TextField.AnnotationsTest do
     end
   end
 
+  test "what is to be said is folded at spaces into the room there is" do
+    assert Annotations.fold(["one two three", "", "four"], 8) == ["one two", "three", "", "four"]
+    assert Annotations.fold(["exactly8"], 8) == ["exactly8"]
+    # Where there is no space it is folded all the same, and no character is lost.
+    assert Annotations.fold(["éééééééééé x"], 4) == ["éééé", "éééé", "éé x"]
+  end
+
   test "a malformed payload crashes" do
     assert_raise FunctionClauseError, fn -> Annotations.new(Map.new(line_count: 1)) end
     assert Annotations.new(nil) == nil
@@ -219,6 +226,7 @@ defmodule ScenicWidgets.TextField.AnnotationsTest do
     input(pid, {:cursor_pos, {20, 30}})
     Process.sleep(500)
     assert length(tip(pid)) == 3
+    # It is over by the time the text moves.
     input(pid, {:cursor_scroll, {{0, -3}, {100, 100}}})
     assert tip(pid) == []
   end
