@@ -198,10 +198,12 @@ defmodule ScenicWidgets.RowPane.State do
   end
 
   # Typing in the filter takes the cursor away (`Reducer.filter/2`); the first
-  # row that comes back is the one Enter opens.
+  # row that comes back is the one Enter opens: a leaf, not the branch it is in.
   defp find_first_match(%__MODULE__{cursor: nil, keys: :filter, rows: rows} = state)
-       when rows != {},
-       do: %{state | cursor: 0}
+       when rows != {} do
+    first = Enum.find(0..(tuple_size(rows) - 1), 0, &(elem(rows, &1).kind == :leaf))
+    %{state | cursor: first}
+  end
 
   defp find_first_match(state), do: state
 

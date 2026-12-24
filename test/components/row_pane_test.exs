@@ -438,6 +438,23 @@ defmodule ScenicWidgets.RowPaneTest do
       assert {_, [{:activate, 200}]} = key(found, :key_enter)
     end
 
+    test "the first match is one that can be opened, not the heading it is under" do
+      found = model([row(:section, %{kind: :branch, expanded?: true}), row(:hit, %{depth: 1})])
+      found = %{found | selected_id: :hit}
+
+      # Of two letters the second finds the same: nothing is selected anew.
+      state =
+        for text <- ["h", "hi"], reduce: %{pane(model(rows(1..9))) | keys: :filter} do
+          state -> state |> Reducer.filter(text) |> elem(0) |> State.put_model(found)
+        end
+
+      assert {_, [{:activate, :hit}]} = key(state, :key_enter)
+      # With headings only, it is the first of them.
+      shut = model([row(:section, %{kind: :branch, expanded?: false})])
+      state = state |> Reducer.filter("x") |> elem(0) |> State.put_model(shut)
+      assert {_, [{:toggle, :section}]} = key(state, :key_enter)
+    end
+
     test "a shorter list pulls the scroll back" do
       state = pane(model(rows(1..500)))
       state = %{state | scroll: %{state.scroll | offset_y: 5_000}}
