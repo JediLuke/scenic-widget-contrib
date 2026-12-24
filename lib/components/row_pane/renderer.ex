@@ -235,12 +235,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
       |> centred(label, w, tone(state, action.tone), size)
     else
       # Its place is kept, for the others not to move when it can be done again.
-      graph
-      |> Primitives.rrect({w.w - 1, w.h - 1, @radius},
-        stroke: {1, theme.border},
-        translate: {w.x + 0.5, w.y + 0.5}
-      )
-      |> centred(label, w, theme.dim_text, size)
+      # No outline: in high contrast that is louder than the button's box.
+      centred(graph, label, w, theme.dim_text, size)
     end
   end
 

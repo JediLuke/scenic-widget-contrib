@@ -311,6 +311,21 @@ defmodule ScenicWidgets.RowPaneTest do
       # One that cannot be done now does nothing.
       assert {_, []} = click(state, middle.(skip))
       for a <- actions, do: assert(a.label in texts(state))
+
+      # Nor does it look like one that can: that one has a box, and it has none,
+      # not even an outline, which in high contrast is louder than the box.
+      boxed? = fn w ->
+        Enum.any?(prims(Renderer.render(state)), fn prim ->
+          with %{translate: {x, y}} <- prim.transforms, {_, _, _} <- prim.data do
+            abs(x - w.x) < 1 and abs(y - w.y) < 1
+          else
+            _ -> false
+          end
+        end)
+      end
+
+      assert boxed?.(good)
+      refute boxed?.(skip)
     end
 
     test "nothing in the header overlaps, in a narrow pane or a wide one" do
