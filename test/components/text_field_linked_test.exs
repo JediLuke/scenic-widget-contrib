@@ -615,6 +615,32 @@ defmodule ScenicWidgets.TextFieldLinkedTest do
     end
   end
 
+  test "a document left unwrapped comes back at the same line, wrapped" do
+    long = for i <- 1..100, line <- ["head #{i}", String.duplicate("words ", 60)], do: line
+    field = stored_field(long, %{wrap_mode: :word})
+
+    top_line = fn ->
+      {_, y} = offsets(field.left)
+      shown = state(field.left)
+      {line, _} = Renderer.display_to_source_cursor(shown, {trunc(y / 20) + 1, 1})
+      line
+    end
+
+    # As a comparison has it; scrolled there, which is when a view is stored.
+    put(field.left, {:update_settings, %{wrap_mode: :none}})
+    wheel(field.left, 0, -20)
+    line = top_line.()
+    assert line > 20
+    :sys.get_state(field.store)
+    view = List.last(views())
+
+    # Another document, and the comparison ends before this one is back.
+    field.show.("b", code(30), %{pane_view: %{offset_x: 0, offset_y: 0, folds: []}})
+    put(field.left, {:update_settings, %{wrap_mode: :word}})
+    field.show.("a", long, %{pane_view: view})
+    assert top_line.() == line
+  end
+
   test "folds that come from the store above the view leave its top line there" do
     lines = code(100)
     field = stored_field(lines, %{first_visible_line: 100})

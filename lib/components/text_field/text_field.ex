@@ -1664,6 +1664,12 @@ defmodule ScenicWidgets.TextField do
               |> Map.put(:highlights, nil)
               |> Map.put(:top_anchor, nil)
               |> Map.put(:scroll, Widgex.Scroll.ScrollState.clamp(restored_scroll))
+              |> then(fn switched ->
+                case pane_view do
+                  %{top: top} -> Reducer.restore_top(switched, top)
+                  _only_offsets -> switched
+                end
+              end)
               |> Map.put(:restored_view, Map.get(pane_view, :viewed?, true))
               |> State.reset_render_window()
               # A drag in flight belongs to the document it started in: its

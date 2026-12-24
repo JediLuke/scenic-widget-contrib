@@ -2471,14 +2471,21 @@ defmodule ScenicWidgets.TextField.Reducer do
   What of the view is worth keeping while another document is shown: where it
   is scrolled to and what is folded. The filler above is not counted, and the
   lines collapsed above are, since both are the host's and may be gone, or be more, when the document comes back.
+
+  `top` is the same place in the text's own terms, for when the document comes
+  back wrapped or folded otherwise: `restore_top/2` goes there.
   """
   def stored_view(%State{scroll: scroll} = state) do
     %{
+      top: held_anchor(state) || anchor(state, top_of(state)),
       offset_x: scroll.offset_x,
       offset_y: scroll.offset_y - filler_above(state) + collapsed_above(state),
       folds: state |> State.own_folds() |> MapSet.to_list()
     }
   end
+
+  @doc "To the `top` of a stored view, however the text is laid out now."
+  def restore_top(%State{} = state, {_at, _past} = top), do: place(state, top, false)
 
   defp filler_above(%State{scroll: %{offset_y: offset_y}} = state) do
     alias ScenicWidgets.TextField.Renderer
