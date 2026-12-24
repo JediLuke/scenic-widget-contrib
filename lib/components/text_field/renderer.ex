@@ -519,13 +519,10 @@ defmodule ScenicWidgets.TextField.Renderer do
       row = Map.fetch!(row_of, line)
 
       graph
-      |> annotation_rule(state, new? and line > 1, row, height, width)
+      |> annotation_rule(state, new? and line > 1, row, width)
       |> annotation_note(state, said?, Map.fetch!(annotations.notes, key), row, height)
     end)
   end
-
-  # Text is drawn a little below the top of its row: see State.click_to_cursor/2.
-  @row_top 4
 
   defp annotation_hover(graph, %State{annotation_hover: nil}, _rows, _height, _width), do: graph
 
@@ -537,15 +534,15 @@ defmodule ScenicWidgets.TextField.Renderer do
       graph ->
         Primitives.rect(graph, {width - 2, height},
           fill: State.annotation_color(state, :hover_bg),
-          translate: {0, (row - 1) * height + @row_top}
+          translate: {0, row_top(state, row)}
         )
     end
   end
 
-  defp annotation_rule(graph, _state, false, _row, _height, _width), do: graph
+  defp annotation_rule(graph, _state, false, _row, _width), do: graph
 
-  defp annotation_rule(graph, state, true, row, height, width) do
-    y = (row - 1) * height + @row_top
+  defp annotation_rule(graph, state, true, row, width) do
+    y = row_top(state, row)
 
     Primitives.line(graph, {{0, y}, {width - 2, y}},
       stroke: {1, State.annotation_color(state, :rule)}
@@ -592,7 +589,7 @@ defmodule ScenicWidgets.TextField.Renderer do
 
     line_height = State.line_height(state)
     {row, _col} = source_to_display_cursor(state, {line, 1})
-    top = (row - 1) * line_height + @row_top - state.scroll.offset_y
+    top = row_top(state, row) - state.scroll.offset_y
     under = top + line_height + 4
     y = if under + height > state.frame.size.height, do: max(top - height - 4, 0), else: under
 

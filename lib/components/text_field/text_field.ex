@@ -445,7 +445,13 @@ defmodule ScenicWidgets.TextField do
     if x >= 0 and x < State.annotation_width(state) and y >= 0 and
          y <= state.frame.size.height and not point_in_overlay?(state, {x, y}) do
       row =
-        max(1, div(max(trunc(y + state.scroll.offset_y - 4), 0), State.line_height(state)) + 1)
+        max(
+          1,
+          div(
+            max(trunc(y + state.scroll.offset_y - Renderer.rows_top()), 0),
+            State.line_height(state)
+          ) + 1
+        )
 
       if row <= Renderer.display_row_count(state) and
            Renderer.row_kind(state, row) not in [:filler, :collapsed],
