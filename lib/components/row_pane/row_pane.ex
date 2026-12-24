@@ -32,10 +32,23 @@ defmodule ScenicWidgets.RowPane do
         rows: [row],
         selected_id: nil | term,
         busy?: false,                       # true: rows are out of date, and faded
+        actions: :lit,                      # or :always; see below
         header: %{
+          # What is chosen between, over everything else. May be left out.
+          controls: [
+            %{kind: :segmented,
+              options: [%{id: :mine, label: "Mine", active?: true, tooltip: nil}]},
+            # Looks like what it is: a border, a name, a chevron. `beside` is a
+            # button next to it, as those in `buttons`, or nil.
+            %{kind: :picker, id: :whose, caption: "Of", label: "Ann", tooltip: nil,
+              beside: nil}
+          ],
           lines: [%{text: "Title", tone: :text, id: nil}],   # with an id: clickable
+                 # and with `link?: true` underlined, for that to be seen
                  # `parts: [{"one", :a}, {" and ", nil}]` too: each with an id of its own
-          # Buttons with words on them, under the lines. This key may be left out.
+          # On or off, under the lines. This key may be left out.
+          toggles: [%{id: :all, label: "Show all", on?: false, tooltip: nil}],
+          # Buttons with words on them, under those. This key may be left out.
           actions: [%{id: :go, label: "Go", tone: :text, enabled?: true, tooltip: nil}],
           close?: true,
           filter: nil | %{placeholder: "filter…"},
@@ -47,11 +60,18 @@ defmodule ScenicWidgets.RowPane do
   A row (every key is required, `expanded?` for a branch only):
 
       %{id: term, label: "a.ex", sublabel: nil | "lib", depth: 0,
-        kind: :leaf | :branch, expanded?: true,
+        kind: :leaf | :branch | :note, expanded?: true,
         badge: nil | %{text: "M", tone: :good},
         trailing: [%{text: "+12", tone: :good}],
         marker: nil | :dot, struck?: false, check: nil | boolean | :mixed,
         actions: [%{id: :undo, glyph: "x", tooltip: "Undo"}]}
+
+  A row's actions are there while the pointer or the cursor is on it, in the
+  place of its trailing texts; or, in a model with `actions: :always`, all the
+  time and beside them. A `:note` is a row that says something: nothing happens
+  when it is clicked.
+
+  A button that cannot be used now has `enabled?: false`; the key may be left out.
 
   An action with a `key: :key_x` too answers that key, with Mod and Alt held,
   while its row is under the cursor and the keys are on the rows.
@@ -62,8 +82,8 @@ defmodule ScenicWidgets.RowPane do
 
   A sublabel is a second line; if any row has one, all rows are two lines high.
 
-  Glyphs are text in the theme's font, which must have them; `≡`, `▾` and `▸`
-  are drawn whatever the font.
+  Glyphs are text in the theme's font, which must have them; `≡`, `⇅`, `▾` and
+  `▸` are drawn whatever the font.
 
   ## Messages in (`Scenic.Scene.put_child/3`)
 
@@ -81,8 +101,8 @@ defmodule ScenicWidgets.RowPane do
     * `{:row_pane, :toggle, id}` — a branch clicked, or Enter, Space, Left, Right
     * `{:row_pane, :check, id, boolean}` — the value asked for
     * `{:row_pane, :action, row_id, action_id}`
-    * `{:row_pane, :header, id}` — a header line, action or button, or the empty
-      message's action
+    * `{:row_pane, :header, id}` — anything in the header with an id, or the
+      empty message's action
     * `{:row_pane, :filter_changed, text}`
     * `{:row_pane, :close}`, `{:row_pane, :escape}`
     * `{:row_pane, :clipboard_error, operation, reason}` — from the filter field
@@ -494,6 +514,15 @@ defmodule ScenicWidgets.RowPane do
 
   defp header_name(%{id: {:action, id}, action: a}, _),
     do: [{{:header, id}, a.label, a.enabled?}]
+
+  defp header_name(%{id: {:option, id}, option: o}, _),
+    do: [{{:header, id}, o.label, o.active?}]
+
+  defp header_name(%{id: {:picker, id}, picker: p}, _),
+    do: [{{:header, id}, "#{p.caption} #{p.label}", nil}]
+
+  defp header_name(%{id: {:toggle, id}, toggle: t}, _),
+    do: [{{:header, id}, t.label, t.on?}]
 
   defp header_name(%{line: %{id: nil}}, _state), do: []
   defp header_name(%{line: line}, _state), do: [{{:header, line.id}, line.text, nil}]

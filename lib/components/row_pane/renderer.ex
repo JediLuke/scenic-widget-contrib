@@ -185,7 +185,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
       translate: {w.x + indent, w.y + baseline(theme.row_height, w.font_size)}
     )
     |> then(fn g ->
-      if line.id != nil and state.hovered == {:header, line.id} do
+      if line.id != nil and (line[:link?] == true or state.hovered == {:header, line.id}) do
         y = w.y + baseline(theme.row_height, w.font_size) + 2
         Primitives.line(g, {{w.x, y}, {w.x + w.w, y}}, stroke: {1, colour})
       else
@@ -209,6 +209,88 @@ defmodule ScenicWidgets.RowPane.Renderer do
       cap: :round
     )
   end
+
+  # The one that is chosen is filled in and has a bar under it: in high contrast
+  # the fills alone are too much alike.
+  defp render_widget(graph, %{id: {:option, id}, option: option} = w, state) do
+    %{theme: theme} = state
+    size = theme.small_font_size
+    hovered? = state.hovered == {:header, id}
+
+    fill =
+      cond do
+        option.active? -> theme.button_active
+        hovered? -> theme.row_hover
+        true -> theme.button_background
+      end
+
+    label = State.clip(option.label, w.w - 4, State.advance_px(state, size))
+
+    graph
+    |> Primitives.rect({w.w, w.h}, fill: fill, translate: {w.x, w.y})
+    |> Primitives.rect({w.w, w.h}, stroke: {1, theme.field_border}, translate: {w.x, w.y})
+    |> centred(label, w, theme.button_text, size)
+    |> then(fn g ->
+      if option.active?,
+        do:
+          Primitives.rect(g, {w.w, 3}, fill: theme.button_text, translate: {w.x, w.y + w.h - 3}),
+        else: g
+    end)
+  end
+
+  # A border, a name and a chevron: it opens something.
+  defp render_widget(graph, %{id: {:picker, id}, picker: picker} = w, state) do
+    %{theme: theme} = state
+    size = theme.small_font_size
+    advance = State.advance_px(state, size)
+    hovered? = state.hovered == {:header, id}
+    border = if hovered?, do: theme.field_focus_border, else: theme.field_border
+    caption_width = State.text_width(state, picker.caption, size) + advance
+    label = State.clip(picker.label, w.w - caption_width - 8 - 18, advance)
+    y = w.y + baseline(w.h, size)
+
+    graph
+    |> box(w, if(hovered?, do: theme.row_hover, else: theme.field_background))
+    |> Primitives.rrect({w.w, w.h, @radius}, stroke: {1, border}, translate: {w.x, w.y})
+    |> Primitives.text(picker.caption,
+      font_size: size,
+      fill: theme.dim_text,
+      translate: {w.x + 8, y}
+    )
+    |> Primitives.text(label,
+      font_size: size,
+      fill: theme.text,
+      translate: {w.x + 8 + caption_width, y}
+    )
+    |> triangle(w.x + w.w - 11, w.y + w.h / 2, true, theme.text)
+  end
+
+  defp render_widget(graph, %{id: {:toggle, id}, toggle: toggle} = w, state) do
+    %{theme: theme} = state
+    size = theme.small_font_size
+    box = State.check_size(theme)
+    hovered? = state.hovered == {:header, id}
+    colour = if hovered?, do: theme.text, else: theme.dim_text
+    rect = %{x: w.x, y: w.y + (theme.row_height - box) / 2, w: box, h: box}
+
+    graph =
+      graph
+      |> Primitives.rrect({box, box, 2}, stroke: {1.2, colour}, translate: {rect.x, rect.y})
+      |> check_mark(toggle.on?, rect, theme.text)
+
+    for {line, i} <- Enum.with_index(w.lines), reduce: graph do
+      g ->
+        Primitives.text(g, line,
+          font_size: size,
+          fill: theme.text,
+          translate:
+            {w.x + box + 6, w.y + i * theme.row_height + baseline(theme.row_height, size)}
+        )
+    end
+  end
+
+  defp render_widget(graph, %{id: {:button, _}, button: %{enabled?: false} = button} = w, state),
+    do: glyph(graph, button.glyph, w, state.theme.row_hover, state.theme.font_size)
 
   defp render_widget(graph, %{id: {:button, id}, button: button} = w, state) do
     %{theme: theme} = state
@@ -261,6 +343,31 @@ defmodule ScenicWidgets.RowPane.Renderer do
       g ->
         y = cy + dy * r * 0.75
         Primitives.line(g, {{cx - r, y}, {cx + r, y}}, stroke: {1.5, fill}, cap: :round)
+    end
+  end
+
+  # One arrow up and one down: each takes the other's place.
+  defp glyph(graph, "⇅", w, fill, size) do
+    {cx, cy, r, d} = {w.x + w.w / 2, w.y + w.h / 2, size * 0.42, size * 0.24}
+
+    for {x, tip} <- [{cx - d, -1}, {cx + d, 1}], reduce: graph do
+      g ->
+        end_y = cy + tip * r
+
+        Primitives.path(
+          g,
+          [
+            :begin,
+            {:move_to, x, cy - tip * r},
+            {:line_to, x, end_y},
+            {:move_to, x - d * 0.8, end_y - tip * d},
+            {:line_to, x, end_y},
+            {:line_to, x + d * 0.8, end_y - tip * d}
+          ],
+          stroke: {1.4, fill},
+          cap: :round,
+          join: :round
+        )
     end
   end
 
@@ -472,6 +579,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
     )
   end
 
+  defp label_colour(%{kind: :note}, state), do: fade(state.theme.dim_text, state)
   defp label_colour(%{struck?: true}, state), do: fade(state.theme.dim_text, state)
   defp label_colour(%{kind: :branch}, state), do: fade(state.theme.heading, state)
   defp label_colour(%{kind: :leaf}, state), do: fade(state.theme.text, state)
@@ -496,17 +604,43 @@ defmodule ScenicWidgets.RowPane.Renderer do
     )
   end
 
-  defp row_right(graph, %{actions_shown?: true} = layout, index, %State{theme: theme} = state) do
+  defp row_right(graph, layout, index, state) do
+    graph
+    |> then(&if(layout.actions_shown?, do: row_actions(&1, layout, index, state), else: &1))
+    |> then(
+      &if(state.always? or not layout.actions_shown?,
+        do: row_trailing(&1, layout, state),
+        else: &1
+      )
+    )
+  end
+
+  # Quiet until the row is looked at, where they are there all the time: a
+  # column of filled boxes would be the loudest thing in the list.
+  defp row_actions(graph, layout, index, %State{theme: theme} = state) do
     Enum.reduce(layout.actions, graph, fn a, g ->
       hovered? = state.hovered == {:row, index, {:action, a.id}}
 
       g
-      |> box(a, if(hovered?, do: theme.button_active, else: theme.button_background))
+      |> then(fn g ->
+        cond do
+          hovered? -> box(g, a, theme.button_active)
+          State.lit?(state, index) -> box(g, a, theme.button_background)
+          true -> outline(g, a, theme.field_border)
+        end
+      end)
       |> glyph(a.action.glyph, a, theme.button_text, theme.font_size)
     end)
   end
 
-  defp row_right(graph, layout, _index, %State{theme: theme} = state) do
+  defp outline(graph, w, colour),
+    do:
+      Primitives.rrect(graph, {w.w, w.h, @radius},
+        stroke: {1, colour},
+        translate: {w.x, w.y}
+      )
+
+  defp row_trailing(graph, layout, %State{theme: theme} = state) do
     Enum.reduce(layout.trailing, graph, fn t, g ->
       Primitives.text(g, t.text,
         fill: state |> tone(t.tone) |> fade(state),
@@ -570,11 +704,16 @@ defmodule ScenicWidgets.RowPane.Renderer do
   end
 
   defp tooltip_for(%State{hovered: {:header, id}} = state) do
-    case Enum.find(State.header_widgets(state), &(&1.id in [{:button, id}, {:action, id}])) do
-      %{button: %{tooltip: text}} = w -> {text, w}
-      %{action: %{tooltip: text}} = w when text != nil -> {text, w}
-      _none -> nil
-    end
+    widget =
+      Enum.find(
+        State.header_widgets(state),
+        &match?({kind, ^id} when kind in [:button, :action, :option, :picker, :toggle], &1.id)
+      )
+
+    with %{id: {kind, ^id}} <- widget,
+         text when text != nil <- Map.fetch!(widget, kind).tooltip,
+         do: {text, widget},
+         else: (_none -> nil)
   end
 
   defp tooltip_for(%State{}), do: nil

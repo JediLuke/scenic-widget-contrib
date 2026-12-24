@@ -232,6 +232,35 @@ defmodule ScenicWidgets.RowPaneTest do
       assert {_state, [{:action, 1, :drop}]} = click(hovered, point)
     end
 
+    test "with actions that are always there the counts stand beside them, and give way first" do
+      actions = [%{id: :undo, glyph: "x", tooltip: "Undo"}, %{id: :go, glyph: "+", tooltip: "Go"}]
+      trailing = [%{text: "+12", tone: :good}, %{text: "−3", tone: :bad}]
+      row = row(1, %{label: "a_file_name.ex", actions: actions, trailing: trailing})
+      model = Map.put(model([row]), :actions, :always)
+      state = pane(model)
+      layout = State.row_layout(state, 0)
+      assert layout.actions_shown?
+      last = List.last(layout.trailing)
+      assert last.x < hd(layout.actions).x
+      for text <- ["+12", "−3", "x", "+"], do: assert(text in texts(state))
+      # Hovered it is the same row, with nothing moved.
+      hovered = Reducer.hover(state, at_label(state, 0))
+      assert Map.delete(State.row_layout(hovered, 0), :row) == Map.delete(layout, :row)
+
+      frame = Frame.new(%{pin: {0, 0}, size: {160, 400}})
+      narrow = State.row_layout(pane(model, %{frame: frame}), 0)
+      assert narrow.trailing == []
+      assert String.length(narrow.label) >= 10
+    end
+
+    test "a row that only says something does nothing" do
+      note = row(:none, %{kind: :note, label: "Nothing here yet", sublabel: "and why"})
+      state = pane(model([note, row(1)]))
+      assert {state, []} = click(state, at_label(state, 0))
+      for key <- [:key_enter, :key_space, :key_right], do: assert({_, []} = key(state, key))
+      assert "and why" in texts(state)
+    end
+
     test "header lines with an id, its buttons and its cross answer; other lines do not" do
       state = pane(model(rows(1..3)))
 
@@ -326,6 +355,83 @@ defmodule ScenicWidgets.RowPaneTest do
 
       assert boxed?.(good)
       refute boxed?.(skip)
+    end
+
+    defp chooser(extra \\ %{}) do
+      Map.merge(
+        %{
+          lines: [%{text: "a line", tone: :dim, id: nil}],
+          close?: true,
+          filter: %{placeholder: "filter…"},
+          buttons: [],
+          controls: [
+            %{
+              kind: :segmented,
+              options: [
+                %{id: :mine, label: "Uncommitted", active?: true, tooltip: "What is mine"},
+                %{id: :all, label: "Branches", active?: false, tooltip: nil}
+              ]
+            },
+            %{
+              kind: :picker,
+              id: :whose,
+              caption: "From",
+              label: "a-rather-long-branch-name-to-fit",
+              tooltip: "Choose",
+              beside: %{
+                id: :swap,
+                glyph: "⇅",
+                tooltip: "Swap",
+                active?: false,
+                enabled?: false
+              }
+            }
+          ],
+          toggles: [%{id: :whole, label: "Show unmodified files", on?: true, tooltip: nil}]
+        },
+        extra
+      )
+    end
+
+    test "what is chosen between and what is on or off fits in any width, and answers" do
+      for width <- [160, 200, 360, 900] do
+        frame = Frame.new(%{pin: {0, 0}, size: {width, 400}})
+        state = pane(%{model([]) | header: chooser()}, %{frame: frame})
+        widgets = State.header_widgets(state)
+
+        for w <- widgets do
+          assert w.x >= 0 and w.x + w.w <= width, "#{inspect(w.id)} at #{width}"
+          assert w.y + w.h <= State.header_height(state)
+        end
+
+        for a <- widgets, b <- widgets, a.id < b.id do
+          assert a.x + a.w <= b.x + 0.01 or b.x + b.w <= a.x + 0.01 or a.y + a.h <= b.y or
+                   b.y + b.h <= a.y,
+                 "#{inspect(a.id)} over #{inspect(b.id)} at #{width}"
+        end
+
+        at = fn id ->
+          w = Enum.find(widgets, &(&1.id == id))
+          {w.x + w.w / 2, w.y + w.h / 2}
+        end
+
+        for {part, id} <- [option: :mine, option: :all, picker: :whose, toggle: :whole],
+            do: assert({_, [{:header, ^id}]} = click(state, at.({part, id})))
+
+        # One that cannot be used now does nothing.
+        assert {_, []} = click(state, at.({:button, :swap}))
+
+        # No name that is chosen between is cut short, however narrow.
+        assert "Uncommitted" in texts(state)
+        assert "Branches" in texts(state)
+        assert "From" in texts(state)
+      end
+    end
+
+    test "a control that lacks a key is refused at once" do
+      assert_raise FunctionClauseError, fn ->
+        pane(%{model([]) | header: chooser(%{controls: [%{kind: :picker, id: :x}]})})
+      end
     end
 
     test "nothing in the header overlaps, in a narrow pane or a wide one" do

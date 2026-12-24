@@ -26,12 +26,13 @@ defmodule ScenicWidgets.RowPane.Reducer do
   def key(%State{cursor: nil} = state, _key), do: {state, []}
 
   def key(%State{} = state, key) when key in [:key_enter, :key_kpenter],
-    do: {state, [open(State.cursor_row(state))]}
+    do: {state, open(State.cursor_row(state))}
 
   def key(%State{} = state, :key_space) do
     case State.cursor_row(state) do
       %{kind: :leaf, id: id} -> {state, [{:preview, id}]}
       %{kind: :branch, id: id} -> {state, [{:toggle, id}]}
+      %{kind: :note} -> {state, []}
     end
   end
 
@@ -46,7 +47,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
           do: {State.put_cursor(state, i + 1), []},
           else: {state, []}
 
-      %{kind: :leaf} ->
+      _leaf_or_note ->
         {state, []}
     end
   end
@@ -74,7 +75,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
 
   def action_key(%State{check_key: key} = state, key) when key != nil do
     row = State.cursor_row(state)
-    {state, if(row.check == nil, do: [], else: [row_event(row, :check)])}
+    {state, if(row.check == nil, do: [], else: row_event(row, :check))}
   end
 
   def action_key(%State{} = state, key) do
@@ -93,8 +94,9 @@ defmodule ScenicWidgets.RowPane.Reducer do
   defp page(state),
     do: max(trunc(State.body_frame(state).size.height / State.row_height(state)) - 1, 1)
 
-  defp open(%{kind: :branch, id: id}), do: {:toggle, id}
-  defp open(%{kind: :leaf, id: id}), do: {:activate, id}
+  defp open(%{kind: :branch, id: id}), do: [{:toggle, id}]
+  defp open(%{kind: :leaf, id: id}), do: [{:activate, id}]
+  defp open(%{kind: :note}), do: []
 
   @doc "A press on whatever `State.hit_test/2` found, the filter field excepted."
   def click(%State{} = state, nil), do: {state, []}
@@ -104,13 +106,13 @@ defmodule ScenicWidgets.RowPane.Reducer do
   def click(%State{} = state, {:row, index, part}) do
     row = State.row_at(state, index)
     # Not scrolled to: a half-visible row would move from under the pointer.
-    {%{state | cursor: index, keys: :rows}, [row_event(row, part)]}
+    {%{state | cursor: index, keys: :rows}, row_event(row, part)}
   end
 
   defp row_event(row, nil), do: open(row)
-  defp row_event(row, :toggle), do: {:toggle, row.id}
-  defp row_event(row, :check), do: {:check, row.id, row.check != true}
-  defp row_event(row, {:action, action_id}), do: {:action, row.id, action_id}
+  defp row_event(row, :toggle), do: [{:toggle, row.id}]
+  defp row_event(row, :check), do: [{:check, row.id, row.check != true}]
+  defp row_event(row, {:action, action_id}), do: [{:action, row.id, action_id}]
 
   @doc "The pointer moved."
   def hover(%State{} = state, point), do: %{state | hovered: State.hit_test(state, point)}
