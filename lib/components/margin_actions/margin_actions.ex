@@ -9,6 +9,12 @@ defmodule ScenicWidgets.MarginActions do
 
       %{rows: 1200, marks: [%{row: 40, rows: 3, kind: :added, value: 38}]} | nil
 
+  A mark may have, as well:
+
+    * `actions` - the ids of those it has buttons for, in that order; without it,
+      all of them
+    * `key` - what it goes by in place of `value`, where two may have the same value
+
   How far the document is scrolled the host does tell it, by passing on what a
   `TextField` with a `scroll_link` reports.
 
@@ -21,17 +27,20 @@ defmodule ScenicWidgets.MarginActions do
         font: :ibm_plex_mono,                   # of the labels
         source: atom,
         actions: [%{id: :stage, label: "+"}],   # side by side, equally wide
+        columns: 2,                             # optional: how many fit side by side,
+                                                # when no mark has all of them
         colors: %{background: _, border: _, button: _, hover: _, text: _,
                   marks: %{kind => color}}
       }
 
   ## Events
 
-    * `{:margin_action, id, action_id, value}` - a button of the mark with `value`
+    * `{:margin_action, id, action_id, value}` - a button of the mark with `value`,
+      or with that `key`
 
   The host can put `{:scroll_to, %{offset_y: y}}`, and `{:update, changes}` with
   all of the above but `source`. A button's name in the semantic layer is
-  `{:margin_action, action_id, value}`.
+  `{:margin_action, action_id, value}`, or with its `key`.
   """
   use Scenic.Component, has_children: false
 
@@ -39,7 +48,7 @@ defmodule ScenicWidgets.MarginActions do
   import Scenic.Primitives
 
   # What the host may change of a strip that is there.
-  @given [:frame, :row_height, :top, :font, :actions, :colors]
+  @given [:frame, :row_height, :top, :font, :actions, :columns, :colors]
   @gap 2
 
   @impl Scenic.Component
@@ -68,7 +77,7 @@ defmodule ScenicWidgets.MarginActions do
   def init(scene, %{source: source} = data, opts) do
     scene =
       scene
-      |> assign(data |> Map.take(@given) |> Map.to_list())
+      |> assign(data |> with_columns() |> Map.take(@given) |> Map.to_list())
       |> assign(
         id: opts[:id],
         source: source,
@@ -84,7 +93,7 @@ defmodule ScenicWidgets.MarginActions do
 
   @impl Scenic.Scene
   def handle_update(%{source: source} = data, _opts, %{assigns: %{source: source}} = scene),
-    do: {:noreply, update(scene, Map.take(data, @given))}
+    do: {:noreply, update(scene, data |> with_columns() |> Map.take(@given))}
 
   @impl Scenic.Scene
   def handle_put({:scroll_to, %{offset_y: same}}, %{assigns: %{offset: same}} = scene),
@@ -94,7 +103,7 @@ defmodule ScenicWidgets.MarginActions do
     do: {:noreply, scene |> assign(offset: offset) |> redraw()}
 
   def handle_put({:update, changes}, scene) when is_map(changes),
-    do: {:noreply, update(scene, Map.take(changes, @given))}
+    do: {:noreply, update(scene, changes |> with_columns() |> Map.take(@given))}
 
   @impl GenServer
   def handle_info(
@@ -123,14 +132,18 @@ defmodule ScenicWidgets.MarginActions do
   # The other buttons, and the release.
   def handle_input(_input, _context, scene), do: {:noreply, scene}
 
+  # As many as there are actions, unless it is said.
+  defp with_columns(%{actions: actions} = data), do: Map.put_new(data, :columns, length(actions))
+  defp with_columns(changes), do: changes
+
   @doc """
   The marks in sight on a strip `height` pixels high beside a document with rows of
   `row_height`, scrolled down by `offset`: from `top` to `bottom`, with the
   buttons `at` the first row in sight.
   """
-  def placed(nil, _height, _row_height, _offset), do: []
+  def placed(nil, _height, _row_height, _offset, _actions), do: []
 
-  def placed(%{marks: marks}, height, row_height, offset) do
+  def placed(%{marks: marks}, height, row_height, offset, actions) do
     for mark <- marks,
         top = (mark.row - 1) * row_height - offset,
         bottom = top + mark.rows * row_height,
@@ -140,19 +153,27 @@ defmodule ScenicWidgets.MarginActions do
           bottom: bottom,
           at: min(max(top, 0), bottom - row_height),
           kind: mark.kind,
-          value: mark.value
+          value: mark.value,
+          key: Map.get(mark, :key, mark.value),
+          actions: of_mark(mark, actions)
         }
   end
 
-  defp button_at(%{placed: placed, row_height: height, actions: actions, frame: frame}, {x, y}) do
+  defp of_mark(%{actions: ids}, actions),
+    do: for(id <- ids, do: %{id: ^id} = Enum.find(actions, &(&1.id == id)))
+
+  defp of_mark(_mark, actions), do: actions
+
+  defp button_at(%{placed: placed, row_height: height, frame: frame} = assigns, {x, y}) do
     case Enum.find(placed, &(y >= &1.at and y < &1.at + height)) do
       nil ->
         nil
 
-      %{value: value} ->
-        column = trunc(x / (frame.size.width / length(actions)))
-        %{id: id} = Enum.at(actions, min(max(column, 0), length(actions) - 1))
-        {id, value}
+      %{key: key, actions: actions} ->
+        case Enum.at(actions, max(trunc(x / (frame.size.width / assigns.columns)), 0)) do
+          nil -> nil
+          %{id: id} -> {id, key}
+        end
     end
   end
 
@@ -177,7 +198,8 @@ defmodule ScenicWidgets.MarginActions do
         assigns.marked,
         assigns.frame.size.height,
         assigns.row_height,
-        assigns.offset - assigns.top
+        assigns.offset - assigns.top,
+        assigns.actions
       )
 
   defp draw(%{assigns: %{frame: %{size: size}, colors: colors} = assigns} = scene) do
@@ -203,7 +225,7 @@ defmodule ScenicWidgets.MarginActions do
   end
 
   defp draw_mark(graph, mark, %{frame: %{size: size}, colors: colors} = assigns) do
-    width = size.width / length(assigns.actions)
+    width = size.width / assigns.columns
     height = assigns.row_height
 
     graph =
@@ -212,15 +234,15 @@ defmodule ScenicWidgets.MarginActions do
         translate: {0, mark.top}
       )
 
-    assigns.actions
+    mark.actions
     |> Enum.with_index()
     |> Enum.reduce(graph, fn {action, index}, graph ->
-      lit? = assigns.hovered == {action.id, mark.value}
+      lit? = assigns.hovered == {action.id, mark.key}
       left = index * width
 
       graph
       |> rrect({width - 2 * @gap, height - @gap, 3},
-        id: {:margin_action, action.id, mark.value},
+        id: {:margin_action, action.id, mark.key},
         fill: if(lit?, do: colors.hover, else: colors.button),
         translate: {left + @gap, mark.at + @gap / 2}
       )

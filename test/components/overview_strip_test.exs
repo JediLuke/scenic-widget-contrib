@@ -11,12 +11,15 @@ defmodule ScenicWidgets.OverviewStripTest do
 
   describe "where the marks are" do
     test "each is as far down the strip as its rows are in the document" do
-      overview = %{rows: 100, marks: [mark(1, 10, :new, :a), mark(51, 50, :old, :b)]}
+      overview = %{
+        rows: 100,
+        marks: [mark(1, 10, :new, :a), Map.put(mark(51, 50, :old, :b), :narrow?, true)]
+      }
 
       assert OverviewStrip.ticks(overview, 200, 20) ==
                [
-                 %{top: 0.0, bottom: 20.0, kind: :new, value: :a},
-                 %{top: 100.0, bottom: 200.0, kind: :old, value: :b}
+                 %{top: 0.0, bottom: 20.0, kind: :new, value: :a, narrow?: false},
+                 %{top: 100.0, bottom: 200.0, kind: :old, value: :b, narrow?: true}
                ]
     end
 
@@ -24,7 +27,7 @@ defmodule ScenicWidgets.OverviewStripTest do
       overview = %{rows: 10, marks: [mark(3, 2, :new, :a)]}
 
       assert OverviewStrip.ticks(overview, 400, 20) ==
-               [%{top: 40.0, bottom: 80.0, kind: :new, value: :a}]
+               [%{top: 40.0, bottom: 80.0, kind: :new, value: :a, narrow?: false}]
     end
 
     test "one line of a long document can still be seen, at the end of it too" do

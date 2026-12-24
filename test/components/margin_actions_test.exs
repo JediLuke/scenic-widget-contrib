@@ -17,7 +17,8 @@ defmodule ScenicWidgets.MarginActionsTest do
           %{rows: 1000, marks: marks},
           height,
           20,
-          offset
+          offset,
+          @actions
         )
 
     test "at the first row of what they are for, as far as the document is scrolled" do
@@ -32,8 +33,19 @@ defmodule ScenicWidgets.MarginActionsTest do
       assert placed([mark(6, 1, :new, :a)], 0) == []
     end
 
+    test "each has those of the buttons it names, in its own order, or all" do
+      marks = [
+        mark(1, 1, :new, 1),
+        Map.merge(mark(2, 1, :new, 1), %{key: :b, actions: [:discard]})
+      ]
+
+      assert [all, some] = placed(marks, 0)
+      assert {all.key, all.actions} == {1, @actions}
+      assert {some.key, some.actions} == {:b, [%{id: :discard, label: "x"}]}
+    end
+
     test "with nothing there are none" do
-      assert MarginActions.placed(nil, 100, 20, 0) == []
+      assert MarginActions.placed(nil, 100, 20, 0, @actions) == []
     end
   end
 
@@ -176,6 +188,27 @@ defmodule ScenicWidgets.MarginActionsTest do
       leave = {:cursor_leave, {-100, 30}}
       send(margin, {:_input, leave, leave, :margin_actions})
       eventually(fn -> assigns(margin).hovered == nil end)
+    end
+
+    test "a mark with fewer buttons has them from the left, and goes by its key", context do
+      %{host: host, margin: margin, viewport: viewport} = context
+      actions = [%{id: :undo, label: "-"} | @actions]
+      :ok = GenServer.call(host, {:put, {:update, Map.put(changes(actions), :columns, 2)}})
+      eventually(fn -> assigns(margin).columns == 2 end)
+
+      publish([
+        Map.merge(mark(2, 1, :new, 10), %{key: :first, actions: [:undo]}),
+        Map.merge(mark(3, 1, :new, 10), %{key: :second, actions: [:stage, :discard]})
+      ])
+
+      eventually(fn -> match?([%{key: :first}, _], assigns(margin).placed) end)
+      click(viewport, 30, 30)
+      refute_receive {:event, _}, 100
+      click(viewport, 10, 30)
+      assert_receive {:event, {:margin_action, :margin, :undo, :first}}, 1_000
+      click(viewport, 30, 50)
+      assert_receive {:event, {:margin_action, :margin, :discard, :second}}, 1_000
+      assert is_map_key(assigns(margin).graph.ids, {:margin_action, :undo, :first})
     end
 
     test "it can be given other buttons, and they have names", context do

@@ -13,6 +13,9 @@ defmodule ScenicWidgets.OverviewStrip do
         ]
       } | nil
 
+  A mark with `narrow?: true` is drawn half as wide, for a kind that is to be told
+  from the others by more than its colour.
+
   ## Data
 
       %{
@@ -132,9 +135,15 @@ defmodule ScenicWidgets.OverviewStrip do
         bottom = max((mark.row - 1 + mark.rows) * row_height, top + @least_height)
         top = max(top, drawn_to)
 
-        if bottom - top >= 1,
-          do: {[%{top: top, bottom: bottom, kind: mark.kind, value: mark.value}], bottom},
-          else: {[], drawn_to}
+        tick = %{
+          top: top,
+          bottom: bottom,
+          kind: mark.kind,
+          value: mark.value,
+          narrow?: Map.get(mark, :narrow?, false)
+        }
+
+        if bottom - top >= 1, do: {[tick], bottom}, else: {[], drawn_to}
       end)
 
     ticks
@@ -164,7 +173,9 @@ defmodule ScenicWidgets.OverviewStrip do
 
     graph =
       Enum.reduce(ticks, graph, fn tick, graph ->
-        rect(graph, {size.width - 5, tick.bottom - tick.top},
+        width = if tick.narrow?, do: (size.width - 5) / 2, else: size.width - 5
+
+        rect(graph, {width, tick.bottom - tick.top},
           fill: Map.fetch!(colors.marks, tick.kind),
           translate: {3, tick.top}
         )
