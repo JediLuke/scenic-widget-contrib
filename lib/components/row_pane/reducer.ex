@@ -8,7 +8,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
   only reported, and shows when the host sends the rows again.
   """
 
-  alias ScenicWidgets.RowPane.State
+  alias ScenicWidgets.RowPane.{Settings, State}
   alias Widgex.Scroll.ScrollReducer
 
   @doc "A plain key, with the keys on the rows. Any other key does nothing."
@@ -22,6 +22,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
   def key(%State{} = state, :key_end),
     do: {State.put_cursor(state, State.row_count(state) - 1), []}
 
+  def key(%State{settings_open?: true} = state, :key_esc), do: Settings.open(state, false)
   def key(%State{} = state, :key_esc), do: {state, [{:escape}]}
   def key(%State{cursor: nil} = state, _key), do: {state, []}
 
@@ -31,7 +32,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
   def key(%State{} = state, :key_space) do
     case State.cursor_row(state) do
       %{kind: :leaf, id: id} -> {state, [{:preview, id}]}
-      %{kind: :branch, id: id} -> {state, [{:toggle, id}]}
+      %{kind: kind, id: id} when kind in [:branch, :section] -> {state, [{:toggle, id}]}
       %{kind: :note} -> {state, []}
     end
   end
@@ -39,8 +40,11 @@ defmodule ScenicWidgets.RowPane.Reducer do
   # Right opens a branch, then goes into it; Left shuts it, then goes out.
   def key(%State{cursor: i} = state, :key_right) do
     case State.cursor_row(state) do
-      %{kind: :branch, expanded?: false, id: id} ->
+      %{kind: kind, expanded?: false, id: id} when kind in [:branch, :section] ->
         {state, [{:toggle, id}]}
+
+      %{kind: :section} ->
+        {move(state, 1), []}
 
       %{kind: :branch, depth: depth} ->
         if i + 1 < State.row_count(state) and State.row_at(state, i + 1).depth > depth,
@@ -54,11 +58,14 @@ defmodule ScenicWidgets.RowPane.Reducer do
 
   def key(%State{cursor: i} = state, :key_left) do
     case State.cursor_row(state) do
-      %{kind: :branch, expanded?: true, id: id} ->
+      %{kind: kind, expanded?: true, id: id} when kind in [:branch, :section] ->
         {state, [{:toggle, id}]}
 
+      %{kind: :section} ->
+        {state, []}
+
       %{depth: depth} ->
-        case Enum.find((i - 1)..0//-1, &(State.row_at(state, &1).depth < depth)) do
+        case Enum.find((i - 1)..0//-1, &out?(State.row_at(state, &1), depth)) do
           nil -> {state, []}
           parent -> {State.put_cursor(state, parent), []}
         end
@@ -66,6 +73,10 @@ defmodule ScenicWidgets.RowPane.Reducer do
   end
 
   def key(%State{} = state, _key), do: {state, []}
+
+  # A bar is what the rows of its part are in, those that are in nothing else.
+  defp out?(%{kind: :section}, _depth), do: true
+  defp out?(row, depth), do: row.depth < depth
 
   @doc """
   A key with the modifiers of an action's: the cursor row's tick box, if it is
@@ -94,13 +105,14 @@ defmodule ScenicWidgets.RowPane.Reducer do
   defp page(state),
     do: max(trunc(State.body_frame(state).size.height / State.row_height(state)) - 1, 1)
 
-  defp open(%{kind: :branch, id: id}), do: [{:toggle, id}]
+  defp open(%{kind: kind, id: id}) when kind in [:branch, :section], do: [{:toggle, id}]
   defp open(%{kind: :leaf, id: id}), do: [{:activate, id}]
   defp open(%{kind: :note}), do: []
 
   @doc "A press on whatever `State.hit_test/2` found, the filter field excepted."
   def click(%State{} = state, nil), do: {state, []}
   def click(%State{} = state, :close), do: {state, [{:close}]}
+  def click(%State{} = state, :gear), do: Settings.open(state, not state.settings_open?)
   def click(%State{} = state, {:header, id}), do: {state, [{:header, id}]}
 
   def click(%State{} = state, {:row, index, part}) do
@@ -115,7 +127,16 @@ defmodule ScenicWidgets.RowPane.Reducer do
   defp row_event(row, {:action, action_id}), do: [{:action, row.id, action_id}]
 
   @doc "The pointer moved."
-  def hover(%State{} = state, point), do: %{state | hovered: State.hit_test(state, point)}
+  def hover(%State{} = state, point) do
+    hovered =
+      case State.hit_test(state, point) do
+        # Where on it does not matter, and would be another place at every move.
+        part when part == :panel or elem(part, 0) == :bar -> nil
+        part -> part
+      end
+
+    %{state | hovered: hovered}
+  end
 
   @doc "The wheel, over the pane. The row that slides under the pointer lights."
   def wheel(%State{} = state, dy, point) do

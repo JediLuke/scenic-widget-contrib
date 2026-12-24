@@ -13,7 +13,8 @@ defmodule ScenicWidgets.RowPane.State do
   """
 
   alias Scenic.Assets.Static
-  alias ScenicWidgets.DisplayText
+  alias ScenicWidgets.{DisplayText, PaneLook}
+  alias ScenicWidgets.RowPane.Settings
   alias Widgex.Frame
   alias Widgex.Scroll.{ScrollReducer, ScrollRenderer, ScrollState}
 
@@ -24,12 +25,16 @@ defmodule ScenicWidgets.RowPane.State do
     text: {220, 220, 228},
     dim_text: {150, 150, 162},
     heading: {160, 170, 200},
+    # The names of branches.
+    branch_text: {160, 170, 200},
     field_background: {22, 22, 26},
     field_border: {80, 80, 96},
     field_focus_border: {90, 140, 220},
     text_selection: {70, 110, 180},
     row_hover: {48, 48, 58},
     row_selected: {58, 72, 104},
+    # Nil, or the colour of a strip at the left end of that row.
+    selected_bar: nil,
     row_cursor: {90, 140, 220},
     marker: {90, 140, 220},
     button_background: {52, 52, 64},
@@ -43,6 +48,13 @@ defmodule ScenicWidgets.RowPane.State do
     field_height: 28,
     padding: 8,
     indent: 14,
+    # Of the rows alone: what is left of them, and how wide the column is that the
+    # triangles of branches are in.
+    row_padding: 8,
+    chevron: 14,
+    # `:column` has a leaf's badge in the column where a branch has its triangle:
+    # the names are in line then, with a badge or without.
+    badges: :inline,
     tones: %{}
   }
 
@@ -70,6 +82,8 @@ defmodule ScenicWidgets.RowPane.State do
     # Changes when the rows do, so that finding out is one comparison.
     rows_version: 0,
     two_line?: false,
+    # Is what is under a name put after it, on the one line?
+    inline?: false,
     branches?: false,
     checks?: false,
     # Are the rows' actions there all the time?
@@ -87,8 +101,16 @@ defmodule ScenicWidgets.RowPane.State do
     keys: :rows,
     filter_text: "",
     filter_drag?: false,
-    # nil | {:row, index, nil | :check | :toggle | {:action, id}} | {:header, id}
+    # nil | {:row, index, nil | :check | :toggle | {:action, id}} | {:header, id} |
+    # :gear | :close | {:setting, id, value}
     hovered: nil,
+    # The panel under the gear: see `ScenicWidgets.RowPane.Settings`.
+    settings_open?: false,
+    settings_scroll: 0,
+    # nil | {pointer_y, offset}
+    settings_drag: nil,
+    # nil | the id of the select in it that is open
+    settings_select: nil,
     scrollbar_drag: nil,
     scrollbar_drag_start: nil,
     scrollbar_drag_offset: nil
@@ -127,7 +149,9 @@ defmodule ScenicWidgets.RowPane.State do
         } = model
       )
       when is_list(rows) and is_boolean(busy?) do
-    header = Map.merge(%{actions: [], controls: [], toggles: []}, header)
+    header =
+      Map.merge(%{title: nil, settings: [], actions: [], controls: [], toggles: []}, header)
+
     Enum.each(header.controls, &check_control/1)
 
     always? = Map.get(model, :actions, :lit) == :always
@@ -138,13 +162,22 @@ defmodule ScenicWidgets.RowPane.State do
         empty: empty,
         busy?: busy?,
         always?: always?,
+        inline?: Map.get(model, :sublabels, :under) == :inline,
         check_key: Map.get(model, :check_key)
     }
     |> put_rows(rows)
+    |> put_height()
+    |> leave_filter()
     |> find_first_match()
     |> resize_scroll()
     |> select(selected_id)
   end
+
+  # The field that had the keys is not there any more.
+  defp leave_filter(%__MODULE__{keys: :filter, header: %{filter: nil}} = state),
+    do: %{state | keys: :rows, filter_drag?: false}
+
+  defp leave_filter(state), do: state
 
   defp check_control(%{kind: :segmented, options: [_ | _] = options}),
     do: for(%{id: _, label: _, active?: _, tooltip: _} <- options, do: :ok)
@@ -165,13 +198,17 @@ defmodule ScenicWidgets.RowPane.State do
           | rows: new,
             index: rows |> Enum.with_index() |> Map.new(fn {row, i} -> {row.id, i} end),
             rows_version: state.rows_version + 1,
-            two_line?: Enum.any?(rows, &(&1.sublabel != nil)),
             branches?: Enum.any?(rows, &(&1.kind == :branch)),
             checks?: Enum.any?(rows, &(&1.check != nil))
         }
         |> keep_cursor(old)
         |> keep_hover()
     end
+  end
+
+  defp put_height(%__MODULE__{rows: rows} = state) do
+    under? = rows |> Tuple.to_list() |> Enum.any?(&(&1.sublabel != nil))
+    %{state | two_line?: under? and not state.inline?}
   end
 
   # Every row is checked on arrival, not when it is first scrolled to.
@@ -196,7 +233,10 @@ defmodule ScenicWidgets.RowPane.State do
        do: check_kind(kind, row)
 
   defp check_kind(kind, _row) when kind in [:leaf, :note], do: :ok
-  defp check_kind(:branch, %{expanded?: open?}) when is_boolean(open?), do: :ok
+
+  defp check_kind(kind, %{expanded?: open?})
+       when kind in [:branch, :section] and is_boolean(open?),
+       do: :ok
 
   # The cursor stays on its row, or if the row is gone, at its place in the list.
   defp keep_cursor(%__MODULE__{cursor: nil} = state, _old), do: state
@@ -304,6 +344,19 @@ defmodule ScenicWidgets.RowPane.State do
     }
   end
 
+  @doc "Scroll until a row is this far below the top of the list, or as near as it can be."
+  def show_at(%__MODULE__{} = state, id, below) do
+    case state.index do
+      %{^id => i} ->
+        offset = i * row_height(state) - below
+        most = ScrollState.max_offset_y(state.scroll)
+        %{state | scroll: %{state.scroll | offset_y: offset |> max(0) |> min(most)}}
+
+      _not_listed ->
+        state
+    end
+  end
+
   @doc "The row the arrow keys are on, or nil."
   def cursor_row(%__MODULE__{cursor: nil}), do: nil
   def cursor_row(%__MODULE__{cursor: i} = state), do: row_at(state, i)
@@ -316,7 +369,7 @@ defmodule ScenicWidgets.RowPane.State do
   @doc """
   The header's rectangles, in the pane's own coordinates. Each is
   `%{id:, x:, y:, w:, h:}` with whatever it was described by; ids are
-  `:close`, `:filter`, `{:option, id}`, `{:picker, id}`, `{:line, index}`,
+  `:title`, `:gear`, `:close`, `:filter`, `{:option, id}`, `{:picker, id}`, `{:line, index}`,
   `{:toggle, id}`, `{:action, id}` and `{:button, id}`. A line in parts has
   one for each, `{:line, {index, part}}`.
   """
@@ -325,16 +378,11 @@ defmodule ScenicWidgets.RowPane.State do
     right = frame.size.width - pad
     size = theme.row_height
 
-    close =
-      if header.close?,
-        do: [%{id: :close, x: right - size, y: pad - 2, w: size, h: size}],
-        else: []
-
     {choices, _y} = choices(state)
     top = lines_top(state)
 
     # The first line is the title, unless there is something over it.
-    title? = header.controls == []
+    title? = header.controls == [] and header.title == nil
 
     lines =
       for {line, i} <- Enum.with_index(header.lines),
@@ -349,7 +397,38 @@ defmodule ScenicWidgets.RowPane.State do
 
     {toggles, _y} = toggles(state)
 
-    close ++ choices ++ lines ++ toggles ++ header_actions(state) ++ controls(state, right)
+    top_row(state) ++
+      choices ++ lines ++ toggles ++ header_actions(state) ++ controls(state, right)
+  end
+
+  # The title with the gear and the close; or the close alone, in its corner.
+  defp top_row(%__MODULE__{header: %{title: nil, close?: false}}), do: []
+
+  defp top_row(%__MODULE__{header: %{title: nil}, theme: theme} = state) do
+    size = theme.row_height
+    x = state.frame.size.width - theme.padding - size
+    [%{id: :close, x: x, y: theme.padding - 2, w: size, h: size}]
+  end
+
+  defp top_row(%__MODULE__{header: header, theme: theme} = state) do
+    close = PaneLook.close_rect(theme, state.frame.size.width)
+    gear = Settings.gear_rect(state)
+    left = if header.settings == [], do: close.x, else: gear.x
+    room = left - @gap - theme.padding
+    text = clip(header.title, room, advance_px(state, theme.small_font_size))
+
+    title = %{
+      id: :title,
+      text: text,
+      x: theme.padding,
+      y: theme.padding,
+      w: room,
+      h: theme.row_height
+    }
+
+    [title] ++
+      if(header.settings == [], do: [], else: [Map.put(gear, :id, :gear)]) ++
+      if(header.close?, do: [Map.put(close, :id, :close)], else: [])
   end
 
   # ── What is chosen between, over the lines ──
@@ -357,38 +436,34 @@ defmodule ScenicWidgets.RowPane.State do
   defp choices(%__MODULE__{header: header, theme: theme} = state) do
     header.controls
     |> Enum.with_index()
-    |> Enum.flat_map_reduce(theme.padding, fn {control, i}, y ->
-      close? = i == 0 and header.close?
+    |> Enum.flat_map_reduce(top(state), fn {control, i}, y ->
+      close? = i == 0 and header.close? and header.title == nil
       choice(control, state, y, if(close?, do: theme.row_height + @gap, else: 0))
     end)
   end
 
-  # The names side by side, as wide as the room; or under each other where they
-  # do not fit, for a name cut short is no choice.
+  defp top(%__MODULE__{header: %{title: nil}, theme: theme}), do: theme.padding
+  defp top(%__MODULE__{theme: theme}), do: PaneLook.under_title(theme)
+
+  # The names side by side, equally wide; or under each other where they do not
+  # fit, for a name cut short is no choice.
   defp choice(%{kind: :segmented, options: options}, %{theme: theme} = state, y, taken) do
     room = state.frame.size.width - 2 * theme.padding - taken
-    h = control_height(theme)
+    h = theme.row_height - 6
     size = theme.small_font_size
-    widths = for option <- options, do: text_width(state, option.label, size) + 12
-    spare = room - Enum.sum(widths)
+    longest = options |> Enum.map(&text_width(state, &1.label, size)) |> Enum.max()
+    w = room / length(options)
 
-    if spare >= 0 do
-      more = spare / length(options)
-
-      {widgets, _x} =
-        options
-        |> Enum.zip(widths)
-        |> Enum.map_reduce(theme.padding, fn {option, width}, x ->
-          {segment(option, x, y, width + more, h), x + width + more}
-        end)
-
-      {widgets, y + h + 6}
+    if longest + 12 <= w do
+      {for(
+         {option, i} <- Enum.with_index(options),
+         do: segment(option, theme.padding + i * w, y, w, h)
+       ), y + h + 6}
     else
-      widgets =
-        for {option, i} <- Enum.with_index(options),
-            do: segment(option, theme.padding, y + i * h, room, h)
-
-      {widgets, y + length(options) * h + 6}
+      {for(
+         {option, i} <- Enum.with_index(options),
+         do: segment(option, theme.padding, y + i * h, room, h)
+       ), y + length(options) * h + 6}
     end
   end
 
@@ -529,11 +604,11 @@ defmodule ScenicWidgets.RowPane.State do
     end
   end
 
-  defp lines_top(%__MODULE__{header: %{controls: []}, theme: theme}), do: theme.padding
+  defp lines_top(%__MODULE__{header: %{controls: []}} = state), do: top(state)
   defp lines_top(state), do: state |> choices() |> elem(1)
 
   defp lines_end(%__MODULE__{header: header, theme: theme} = state) do
-    close = if header.close? and header.controls == [], do: 1, else: 0
+    close = if header.close? and header.controls == [] and header.title == nil, do: 1, else: 0
     lines = max(length(header.lines), close)
     lines_top(state) + lines * theme.row_height + if(lines == 0, do: 0, else: 4)
   end
@@ -544,6 +619,7 @@ defmodule ScenicWidgets.RowPane.State do
   @doc "Where the rows begin. A header with nothing in it takes no room."
   def header_height(%__MODULE__{
         header: %{
+          title: nil,
           lines: [],
           close?: false,
           filter: nil,
@@ -580,17 +656,68 @@ defmodule ScenicWidgets.RowPane.State do
   finds them. Where the name would be left too little room the texts give way, and
   then all the actions but the last, until the pointer or the cursor is there.
   """
-  def row_layout(%__MODULE__{theme: theme} = state, index) do
-    row = row_at(state, index)
+  def row_layout(%__MODULE__{} = state, index), do: row_layout(state, index, row_at(state, index))
+
+  # A bar over a part of the list: its name and what is counted at the left, what
+  # opens and shuts it at the far right, and its buttons beside that.
+  defp row_layout(%__MODULE__{theme: theme} = state, _index, %{kind: :section} = row) do
+    size = PaneLook.button_size(theme)
+    small = theme.small_font_size
+    right = rows_right(state)
+    top = (row_height(state) - size) / 2
+    toggle = %{x: right - size, y: top, w: size, h: size}
+
+    actions =
+      for {action, i} <- row.actions |> Enum.reverse() |> Enum.with_index(1),
+          do: %{
+            id: action.id,
+            action: action,
+            x: toggle.x - i * (size + 2),
+            y: top,
+            w: size,
+            h: size
+          }
+
+    left = Enum.min([toggle.x | Enum.map(actions, & &1.x)]) - @gap
+    label = clip(row.label, left - theme.padding, advance_px(state, small))
+    x = theme.padding + text_width(state, label, small) + advance_px(state, small)
+
+    {trailing, _x} =
+      Enum.flat_map_reduce(row.trailing, x, fn %{text: text, tone: tone}, x ->
+        width = text_width(state, text, small)
+
+        if x + width > left,
+          do: {[], x},
+          else: {[%{text: text, tone: tone, x: x}], x + width + advance_px(state, small)}
+      end)
+
+    %{
+      row: row,
+      check: nil,
+      toggle: toggle,
+      label: label,
+      label_x: theme.padding,
+      trailing: trailing,
+      actions: actions,
+      actions_shown?: true
+    }
+  end
+
+  defp row_layout(%__MODULE__{theme: theme} = state, index, row) do
     size = theme.font_size
     advance = advance_px(state, size)
     right = rows_right(state)
     box = check_size(theme)
 
-    left = theme.padding + if(state.checks?, do: box + @gap, else: 0) + row.depth * theme.indent
-    x = left + if(state.branches?, do: theme.indent, else: 0)
+    left =
+      theme.row_padding + if(state.checks?, do: box + @gap, else: 0) + row.depth * theme.indent
 
-    badge_width = if row.badge, do: text_width(state, row.badge.text, size) + advance, else: 0
+    column? = theme.badges == :column
+    x = left + if(state.branches? or column?, do: theme.chevron, else: 0)
+
+    badge_width =
+      if row.badge && not column?, do: text_width(state, row.badge.text, size) + advance, else: 0
+
     label_x = x + badge_width
 
     crowded? = right - label_x < actions_width(row, theme) + least(row, 8) * advance
@@ -620,20 +747,27 @@ defmodule ScenicWidgets.RowPane.State do
     text_right = if actions_shown? and not state.always?, do: actions_left, else: trailing_left
 
     label = clip(row.label, text_right - label_x, advance)
+    label_width = text_width(state, label, size)
+
+    # Under the name, or after it in what room there is.
+    sublabel_x = if state.inline?, do: label_x + label_width + advance, else: label_x
+    sublabel_right = if state.inline?, do: text_right, else: right
 
     %{
       row: row,
       check:
         if(row.check != nil,
-          do: %{x: theme.padding, y: (theme.row_height - box) / 2, w: box, h: box}
+          do: %{x: theme.row_padding, y: (theme.row_height - box) / 2, w: box, h: box}
         ),
-      toggle: if(row.kind == :branch, do: %{x: left, y: 0, w: theme.indent, h: theme.row_height}),
-      marker_x: x - 4,
-      badge_x: x,
+      toggle:
+        if(row.kind == :branch, do: %{x: left, y: 0, w: theme.chevron, h: theme.row_height}),
+      marker_x: if(column?, do: left - 5, else: x - 4),
+      badge_x: if(column?, do: left + 1, else: x),
       label: label,
       label_x: label_x,
-      label_width: text_width(state, label, size),
-      sublabel: sublabel(state, row, right - label_x),
+      label_width: label_width,
+      sublabel_x: sublabel_x,
+      sublabel: sublabel(state, row, sublabel_right - sublabel_x),
       trailing: trailing,
       actions: actions,
       actions_shown?: actions_shown?
@@ -712,11 +846,20 @@ defmodule ScenicWidgets.RowPane.State do
   # ── Hit testing ──────────────────────────────────────────────────────────
 
   @doc """
-  What is at a point: `nil`, `:close`, `:filter`, `{:header, id}` for anything
+  What is at a point: `nil`, `:gear`, `:close`, `:filter`, `{:setting, id, value}`
+  and the other parts of an open panel of settings (`Settings.hit/2`), `{:header, id}` for anything
   the host gave an id in the header or the empty message, or
   `{:row, index, part}`.
   """
-  def hit_test(%__MODULE__{} = state, {x, y} = point) do
+  def hit_test(%__MODULE__{} = state, point) do
+    # Over everything else, and past the pane's own edge.
+    case Settings.hit(state, point) do
+      nil -> hit_pane(state, point)
+      setting -> setting
+    end
+  end
+
+  defp hit_pane(state, {x, y} = point) do
     cond do
       not inside?(state, point) ->
         nil
@@ -738,6 +881,7 @@ defmodule ScenicWidgets.RowPane.State do
 
   defp header_target(%{id: {:action, _}, action: %{enabled?: false}}), do: nil
   defp header_target(%{id: {:action, id}}), do: {:header, id}
+  defp header_target(%{id: :title}), do: nil
   defp header_target(%{id: id}), do: id
   defp header_target(nil), do: nil
 
@@ -831,6 +975,14 @@ defmodule ScenicWidgets.RowPane.State do
     |> elem(0)
     |> Enum.reverse()
     |> Enum.join()
+  end
+
+  @doc "A tooltip's text in as many lines as it takes to stay within the pane."
+  def fold(%__MODULE__{theme: theme, frame: frame}, text) do
+    size = Map.get(theme, :tooltip_font_size, 12)
+    limit = max(trunc((frame.size.width - 24) / (advance(theme) * size)), 1)
+
+    text |> String.split("\n") |> Enum.flat_map(&wrap(&1, limit)) |> Enum.join("\n")
   end
 
   defp wrap(text, limit) do

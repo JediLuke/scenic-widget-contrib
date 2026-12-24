@@ -923,13 +923,9 @@ defmodule ScenicWidgets.Menu.Dropdown do
   defp render_segmented(graph, seg, row_width, text_color, hovered?, theme) do
     row_height = theme.dropdown_item_height
     baseline = row_height / 2 + theme.dropdown_font_size / 3
-    segments = Model.segments(seg)
-    count = length(segments)
-
     track_width = segmented_track_width(seg, theme)
     track_x = row_width - track_width - 8
     track_height = row_height - 8
-    seg_width = track_width / count
 
     graph
     |> Primitives.text(seg.label,
@@ -939,36 +935,70 @@ defmodule ScenicWidgets.Menu.Dropdown do
       font_size: theme.dropdown_font_size,
       translate: {8, baseline}
     )
-    |> Primitives.rrect({track_width, track_height, 4},
+    |> segmented_track(
+      seg,
+      %{x: track_x, y: 4, w: track_width, h: track_height},
+      %{
+        font: theme.font,
+        font_size: theme.dropdown_font_size,
+        border: theme.dropdown_border,
+        text: text_color,
+        thumb: if(hovered?, do: theme.item_hover_text_color, else: theme.item_hover_bg),
+        thumb_text: if(hovered?, do: theme.item_hover_bg, else: theme.item_hover_text_color)
+      }
+    )
+  end
+
+  @doc """
+  The control of a `Segmented` row by itself, in a rectangle `%{x:, y:, w:, h:}`:
+  one track with a position per choice, and the one in force filled. With a value
+  that is none of them nothing is filled. `:down` as the direction has the choices
+  under each other, for where they do not fit beside each other.
+  """
+  def segmented_track(graph, seg, rect, look, direction \\ :across) do
+    segments = Model.segments(seg)
+    count = length(segments)
+
+    {w, h} =
+      if direction == :across, do: {rect.w / count, rect.h}, else: {rect.w, rect.h / count}
+
+    at = fn i ->
+      if direction == :across, do: {rect.x + i * w, rect.y}, else: {rect.x, rect.y + i * h}
+    end
+
+    graph
+    |> Primitives.rrect({rect.w, rect.h, 4},
       id: {:segmented_track, seg.id},
       fill: :clear,
-      stroke: {1, theme.dropdown_border},
-      translate: {track_x, 4}
+      stroke: {1, look.border},
+      translate: {rect.x, rect.y}
     )
     |> then(fn g ->
-      index = Enum.find_index(segments, fn {value, _} -> value == seg.value end) || 0
+      case Enum.find_index(segments, fn {value, _} -> value == seg.value end) do
+        nil ->
+          g
 
-      Primitives.rrect(g, {seg_width, track_height, 4},
-        id: {:segmented_thumb, seg.id},
-        fill: if(hovered?, do: theme.item_hover_text_color, else: theme.item_hover_bg),
-        translate: {track_x + index * seg_width, 4}
-      )
+        index ->
+          Primitives.rrect(g, {w, h, 4},
+            id: {:segmented_thumb, seg.id},
+            fill: look.thumb,
+            translate: at.(index)
+          )
+      end
     end)
     |> then(fn g ->
       segments
       |> Enum.with_index()
       |> Enum.reduce(g, fn {{value, label}, i}, acc ->
+        {x, y} = at.(i)
+
         Primitives.text(acc, label,
           id: {:segmented_option, seg.id, value},
-          fill:
-            if(value == seg.value,
-              do: if(hovered?, do: theme.item_hover_bg, else: theme.item_hover_text_color),
-              else: text_color
-            ),
-          font: theme.font,
-          font_size: theme.dropdown_font_size,
+          fill: if(value == seg.value, do: look.thumb_text, else: look.text),
+          font: look.font,
+          font_size: look.font_size,
           text_align: :center,
-          translate: {track_x + i * seg_width + seg_width / 2, baseline}
+          translate: {x + w / 2, y + h / 2 + look.font_size / 3}
         )
       end)
     end)
@@ -1125,6 +1155,47 @@ defmodule ScenicWidgets.Menu.Dropdown do
   defp select_option_box(select, row_width) do
     width = select.option_width || 76
     {row_width - width - 8, width}
+  end
+
+  @doc """
+  What a click inside a `Select` row hit: `:header`, which opens and shuts it, the
+  value of one of its options, as `{:option, value}`, or nil beside them.
+  """
+  def select_hit(%Model.Select{} = select, {x, y}, row_width, theme) do
+    row_height = theme.dropdown_item_height
+    {box_x, box_width} = select_option_box(select, row_width)
+
+    cond do
+      not select.expanded? or y < row_height ->
+        :header
+
+      x < box_x or x > box_x + box_width ->
+        nil
+
+      true ->
+        {value, _label} =
+          Enum.at(Model.select_options(select), floor((y - row_height) / row_height))
+
+        {:option, value}
+    end
+  end
+
+  @doc "Every option of an open `Select` row, with the rectangle it is drawn in."
+  def select_option_bounds(%Model.Select{expanded?: false}, _row_bounds, _theme), do: []
+
+  def select_option_bounds(%Model.Select{} = select, row_bounds, theme) do
+    row_height = theme.dropdown_item_height
+    {box_x, box_width} = select_option_box(select, row_bounds.width)
+
+    for {{value, label}, i} <- Enum.with_index(Model.select_options(select)) do
+      {value, label,
+       %{
+         x: row_bounds.x + box_x,
+         y: row_bounds.y + (i + 1) * row_height,
+         width: box_width,
+         height: row_height
+       }}
+    end
   end
 
   defp clip_select_label(label, box_width, theme) do

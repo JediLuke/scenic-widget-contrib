@@ -14,8 +14,9 @@ defmodule ScenicWidgets.RowPane.Renderer do
   """
 
   alias Scenic.{Graph, Primitive, Primitives}
-  alias ScenicWidgets.RowPane.State
-  alias ScenicWidgets.{TextField, Tooltip}
+  alias ScenicWidgets.Menu.{Dropdown, Model}
+  alias ScenicWidgets.RowPane.{Settings, State}
+  alias ScenicWidgets.{PaneLook, TextField, Tooltip}
   alias Widgex.Scroll.ScrollRenderer
 
   @radius 3
@@ -29,6 +30,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
     |> render_filter(state)
     |> render_header(state)
     |> render_body(state)
+    |> Settings.render(state)
     |> render_tooltip(state)
   end
 
@@ -40,12 +42,22 @@ defmodule ScenicWidgets.RowPane.Renderer do
     |> then(&if(moved?, do: &1 |> update_background(new) |> update_filter(old, new), else: &1))
     |> replace(
       :row_pane_header,
-      moved? or header_hover(old) != header_hover(new),
+      moved? or header_hover(old) != header_hover(new) or
+        old.settings_open? != new.settings_open?,
       &render_header(&1, new)
     )
     |> update_body(old, new, moved?)
+    |> update_settings(old, new)
     |> update_tooltip(old, new, moved?)
   end
+
+  # It is over all the rest, and what is drawn again is drawn on top: so it is
+  # drawn after anything, whatever has changed.
+  defp update_settings(graph, %State{settings_open?: false}, %State{settings_open?: false}),
+    do: graph
+
+  defp update_settings(graph, _old, new),
+    do: graph |> Graph.delete(:row_pane_settings) |> Settings.render(new)
 
   defp replace(graph, _id, false, _render), do: graph
   defp replace(graph, id, true, render), do: graph |> Graph.delete(id) |> render.()
@@ -67,7 +79,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
       id: :row_pane_header_background,
       fill: theme.header_background
     )
-    |> Primitives.line({{0, height}, {width, height}},
+    |> Primitives.line(header_rule(state, width, height),
       id: :row_pane_header_rule,
       stroke: {1, theme.border},
       hidden: height == 0
@@ -89,12 +101,20 @@ defmodule ScenicWidgets.RowPane.Renderer do
     )
     |> Graph.modify(
       :row_pane_header_rule,
-      &Primitives.line(&1, {{0, height}, {width, height}},
+      &Primitives.line(&1, header_rule(state, width, height),
         stroke: {1, theme.border},
         hidden: height == 0
       )
     )
   end
+
+  # Short of the edges where a bar may be right under it, as the one over the bar
+  # of a search is.
+  defp header_rule(%State{header: %{title: nil}}, width, height),
+    do: {{0, height}, {width, height}}
+
+  defp header_rule(%State{theme: theme}, width, height),
+    do: {{theme.padding, height}, {width - theme.padding, height}}
 
   # ── The filter field ─────────────────────────────────────────────────────
 
@@ -156,20 +176,100 @@ defmodule ScenicWidgets.RowPane.Renderer do
   # ── The header ───────────────────────────────────────────────────────────
 
   defp header_hover(%State{hovered: {:row, _, _}}), do: nil
+  defp header_hover(%State{hovered: {:setting, _, _}}), do: nil
   defp header_hover(%State{hovered: hovered}), do: hovered
 
   defp render_header(graph, %State{theme: theme} = state) do
     Primitives.group(
       graph,
       fn g ->
-        state |> State.header_widgets() |> Enum.reduce(g, &render_widget(&2, &1, state))
+        state.header.controls
+        |> Enum.reduce(g, &render_switch(&2, &1, state))
+        |> then(
+          &Enum.reduce(State.header_widgets(state), &1, fn w, g -> render_widget(g, w, state) end)
+        )
       end,
       id: :row_pane_header,
       font: theme.font
     )
   end
 
+  # One of a few, drawn as the choice between a tree and a list in the settings of a
+  # search is, and as wide as the pane has room for.
+  defp render_switch(graph, %{kind: :segmented, options: [%{id: first} | _] = options}, state) do
+    %{theme: theme} = state
+    widgets = State.header_widgets(state)
+    [a | _] = rects = for %{id: {:option, id}} = w <- widgets, id in ids(options), do: w
+    last = List.last(rects)
+    active = Enum.find(options, & &1.active?)
+    look = PaneLook.dropdown_theme(theme)
+
+    graph
+    |> then(fn g ->
+      case Enum.find(
+             rects,
+             &(&1.id == {:option, hovered_header(state)} and not &1.option.active?)
+           ) do
+        nil -> g
+        w -> PaneLook.light(g, w, theme.button_background)
+      end
+    end)
+    |> Dropdown.segmented_track(
+      %Model.Segmented{
+        id: {:switch, first},
+        label: "",
+        value: active && active.id,
+        options: Enum.map(options, &{&1.id, &1.label})
+      },
+      %{x: a.x, y: a.y, w: last.x + last.w - a.x, h: last.y + last.h - a.y},
+      %{
+        font: theme.font,
+        font_size: theme.small_font_size,
+        border: look.dropdown_border,
+        text: theme.text,
+        thumb: look.item_hover_bg,
+        thumb_text: look.item_hover_text_color
+      },
+      if(last.y == a.y, do: :across, else: :down)
+    )
+  end
+
+  defp render_switch(graph, _picker, _state), do: graph
+
+  defp ids(options), do: Enum.map(options, & &1.id)
+
+  defp hovered_header(%State{hovered: {:header, id}}), do: id
+  defp hovered_header(%State{}), do: nil
+
   defp render_widget(graph, %{id: :filter}, _state), do: graph
+  # Drawn as one, by render_switch/3.
+  defp render_widget(graph, %{id: {:option, _}}, _state), do: graph
+
+  defp render_widget(graph, %{id: :title, text: text}, %State{theme: theme}),
+    do: Primitives.text(graph, text, PaneLook.title_opts(theme))
+
+  defp render_widget(graph, %{id: :gear} = w, %State{theme: theme} = state) do
+    graph
+    |> then(
+      &if(state.settings_open? or state.hovered == :gear,
+        do: PaneLook.light(&1, w, theme.button_background),
+        else: &1
+      )
+    )
+    |> PaneLook.gear(w, state.settings_open?, theme)
+  end
+
+  defp render_widget(graph, %{id: :close} = w, %State{header: %{title: title}} = state)
+       when title != nil do
+    graph
+    |> then(
+      &if(state.hovered == :close,
+        do: PaneLook.light(&1, w, state.theme.button_background),
+        else: &1
+      )
+    )
+    |> PaneLook.cross(w, state.theme)
+  end
 
   defp render_widget(graph, %{id: {:line, _}, line: line} = w, %State{theme: theme} = state) do
     colour = tone(state, line.tone)
@@ -208,34 +308,6 @@ defmodule ScenicWidgets.RowPane.Renderer do
       stroke: {1.8, theme.text},
       cap: :round
     )
-  end
-
-  # The one that is chosen is filled in and has a bar under it: in high contrast
-  # the fills alone are too much alike.
-  defp render_widget(graph, %{id: {:option, id}, option: option} = w, state) do
-    %{theme: theme} = state
-    size = theme.small_font_size
-    hovered? = state.hovered == {:header, id}
-
-    fill =
-      cond do
-        option.active? -> theme.button_active
-        hovered? -> theme.row_hover
-        true -> theme.button_background
-      end
-
-    label = State.clip(option.label, w.w - 4, State.advance_px(state, size))
-
-    graph
-    |> Primitives.rect({w.w, w.h}, fill: fill, translate: {w.x, w.y})
-    |> Primitives.rect({w.w, w.h}, stroke: {1, theme.field_border}, translate: {w.x, w.y})
-    |> centred(label, w, theme.button_text, size)
-    |> then(fn g ->
-      if option.active?,
-        do:
-          Primitives.rect(g, {w.w, 3}, fill: theme.button_text, translate: {w.x, w.y + w.h - 3}),
-        else: g
-    end)
   end
 
   # A border, a name and a chevron: it opens something.
@@ -471,7 +543,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
      State.row_at(state, index).id == state.selected_id}
   end
 
-  defp render_row(graph, index, %State{theme: theme} = state) do
+  defp render_row(graph, index, %State{} = state) do
     layout = State.row_layout(state, index)
     height = State.row_height(state)
 
@@ -480,21 +552,61 @@ defmodule ScenicWidgets.RowPane.Renderer do
       fn g ->
         g
         |> row_background(index, layout.row, height, state)
-        |> row_check(layout, state)
-        |> row_triangle(layout, state)
-        |> row_marker(layout, state)
-        |> row_badge(layout, state)
-        |> Primitives.text(layout.label,
-          fill: label_colour(layout.row, state),
-          translate: {layout.label_x, baseline(theme.row_height, theme.font_size)}
-        )
-        |> row_strike(layout, state)
-        |> row_sublabel(layout, state)
-        |> row_right(layout, index, state)
+        |> row_parts(layout, index, state)
       end,
       id: {:row_pane_row, index},
       translate: {0, index * height}
     )
+  end
+
+  # A bar, drawn as the one a search has its count and its arrows on: on the
+  # colour of the header, with a rule over it.
+  defp row_parts(graph, %{row: %{kind: :section} = row} = layout, index, state) do
+    %{theme: theme} = state
+    height = State.row_height(state)
+    y = height / 2 + theme.small_font_size * 0.34
+    lit? = State.lit?(state, index)
+    colour = if lit?, do: theme.text, else: theme.dim_text
+
+    graph
+    |> Primitives.text(layout.label,
+      fill: fade(theme.text, state),
+      font_size: theme.small_font_size,
+      translate: {layout.label_x, y}
+    )
+    |> then(fn g ->
+      for t <- layout.trailing, reduce: g do
+        g ->
+          Primitives.text(g, t.text,
+            fill: state |> tone(t.tone) |> fade(state),
+            font_size: theme.small_font_size,
+            translate: {t.x, y}
+          )
+      end
+    end)
+    |> row_actions(layout, index, state)
+    |> PaneLook.caret(
+      layout.toggle.x + layout.toggle.w / 2,
+      height / 2,
+      row.expanded?,
+      colour,
+      :left
+    )
+  end
+
+  defp row_parts(graph, layout, index, %State{theme: theme} = state) do
+    graph
+    |> row_check(layout, state)
+    |> row_triangle(layout, state)
+    |> row_marker(layout, state)
+    |> row_badge(layout, state)
+    |> Primitives.text(layout.label,
+      fill: label_colour(layout.row, state),
+      translate: {layout.label_x, baseline(theme.row_height, theme.font_size)}
+    )
+    |> row_strike(layout, state)
+    |> row_sublabel(layout, state)
+    |> row_right(layout, index, state)
   end
 
   defp row_background(graph, index, row, height, %State{theme: theme} = state) do
@@ -504,9 +616,29 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
     graph =
       cond do
-        selected? -> Primitives.rect(graph, {width, height}, fill: theme.row_selected)
-        hovered? -> Primitives.rect(graph, {width, height}, fill: theme.row_hover)
-        true -> graph
+        row.kind == :section ->
+          graph
+          |> Primitives.rect({width, height}, fill: theme.header_background)
+          |> Primitives.line({{theme.padding, 0}, {width - theme.padding, 0}},
+            stroke: {1, theme.border},
+            hidden: index == 0
+          )
+
+        selected? ->
+          graph
+          |> Primitives.rect({width, height}, fill: theme.row_selected)
+          |> then(
+            &if(theme.selected_bar,
+              do: Primitives.rect(&1, {3, height}, fill: theme.selected_bar),
+              else: &1
+            )
+          )
+
+        hovered? ->
+          Primitives.rect(graph, {width, height}, fill: theme.row_hover)
+
+        true ->
+          graph
       end
 
     if State.cursor_shown?(state, index),
@@ -558,7 +690,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
   defp row_triangle(graph, %{toggle: toggle, row: row}, %State{theme: theme} = state) do
     colour = fade(theme.dim_text, state)
-    triangle(graph, toggle.x + 4, toggle.h / 2, row.expanded?, colour)
+    middle = if theme.badges == :column, do: 6, else: 4
+    triangle(graph, toggle.x + middle, toggle.h / 2, row.expanded?, colour)
   end
 
   defp row_marker(graph, %{row: %{marker: nil}}, _state), do: graph
@@ -581,7 +714,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
   defp label_colour(%{kind: :note}, state), do: fade(state.theme.dim_text, state)
   defp label_colour(%{struck?: true}, state), do: fade(state.theme.dim_text, state)
-  defp label_colour(%{kind: :branch}, state), do: fade(state.theme.heading, state)
+  defp label_colour(%{tone: tone}, state), do: state |> tone(tone) |> fade(state)
+  defp label_colour(%{kind: :branch}, state), do: fade(state.theme.branch_text, state)
   defp label_colour(%{kind: :leaf}, state), do: fade(state.theme.text, state)
 
   defp row_strike(graph, %{row: %{struck?: false}}, _state), do: graph
@@ -600,7 +734,12 @@ defmodule ScenicWidgets.RowPane.Renderer do
     Primitives.text(graph, layout.sublabel,
       fill: fade(theme.dim_text, state),
       font_size: theme.small_font_size,
-      translate: {layout.label_x, theme.row_height + theme.small_font_size}
+      translate:
+        {layout.sublabel_x,
+         if(state.inline?,
+           do: baseline(theme.row_height, theme.font_size),
+           else: theme.row_height + theme.small_font_size
+         )}
     )
   end
 
@@ -615,8 +754,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
     )
   end
 
-  # Quiet until the row is looked at, where they are there all the time: a
-  # column of filled boxes would be the loudest thing in the list.
+  # Quiet until the row is looked at, where they are there all the time: a column
+  # of boxes would be the loudest thing in the list.
   defp row_actions(graph, layout, index, %State{theme: theme} = state) do
     Enum.reduce(layout.actions, graph, fn a, g ->
       hovered? = state.hovered == {:row, index, {:action, a.id}}
@@ -626,19 +765,12 @@ defmodule ScenicWidgets.RowPane.Renderer do
         cond do
           hovered? -> box(g, a, theme.button_active)
           State.lit?(state, index) -> box(g, a, theme.button_background)
-          true -> outline(g, a, theme.field_border)
+          true -> g
         end
       end)
       |> glyph(a.action.glyph, a, theme.button_text, theme.font_size)
     end)
   end
-
-  defp outline(graph, w, colour),
-    do:
-      Primitives.rrect(graph, {w.w, w.h, @radius},
-        stroke: {1, colour},
-        translate: {w.x, w.y}
-      )
 
   defp row_trailing(graph, layout, %State{theme: theme} = state) do
     Enum.reduce(layout.trailing, graph, fn t, g ->
@@ -680,7 +812,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
 
   defp update_tooltip(graph, old, new, moved?) do
     if moved? or old.hovered != new.hovered or old.scroll != new.scroll or
-         old.rows_version != new.rows_version,
+         old.rows_version != new.rows_version or old.settings_open? != new.settings_open?,
        do: graph |> Graph.delete(:row_pane_tooltip) |> render_tooltip(new),
        else: graph
   end
@@ -688,8 +820,10 @@ defmodule ScenicWidgets.RowPane.Renderer do
   # Drawn last, over the rows, and only when there is one.
   defp render_tooltip(graph, %State{theme: theme} = state) do
     tooltip =
-      with {text, rect} <- tooltip_for(state),
-           do: %{text: text, at: tooltip_at(text, rect, state)}
+      with {text, rect} <- tooltip_for(state) do
+        text = State.fold(state, text)
+        %{text: text, at: tooltip_at(text, rect, state)}
+      end
 
     Tooltip.add(graph, tooltip, theme, state.frame.size.width, id: :row_pane_tooltip)
   end
@@ -700,6 +834,20 @@ defmodule ScenicWidgets.RowPane.Renderer do
     if rect do
       top = State.header_height(state) + index * State.row_height(state) - state.scroll.offset_y
       {rect.action.tooltip, %{rect | y: top + rect.y}}
+    end
+  end
+
+  defp tooltip_for(%State{hovered: :gear, settings_open?: false} = state),
+    do: {"What is listed, and how", Settings.gear_rect(state)}
+
+  # The panel is over the pane, and a word would be over the panel.
+  defp tooltip_for(%State{settings_open?: true, hovered: {:setting, id, nil}} = state) do
+    with %{tooltip: text} when text != nil <- Enum.find(state.header.settings, &(&1.id == id)) do
+      panel = Settings.layout(state)
+      row = Map.fetch!(panel.items, id)
+      {text, %{x: panel.x, y: row.y, w: row.width, h: panel.y + panel.height - row.y}}
+    else
+      _none -> nil
     end
   end
 
@@ -722,7 +870,7 @@ defmodule ScenicWidgets.RowPane.Renderer do
   # Tooltip.add/5 puts its box ten right of and four below the point given.
   defp tooltip_at(text, rect, %State{theme: theme} = state) do
     size = Map.get(theme, :tooltip_font_size, 12)
-    height = size + 14
+    height = Tooltip.height(text, size)
     below = rect.y + rect.h
 
     y = if below + height + 4 <= state.frame.size.height, do: below, else: rect.y - height - 8

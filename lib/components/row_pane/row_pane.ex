@@ -34,6 +34,12 @@ defmodule ScenicWidgets.RowPane do
         busy?: false,                       # true: rows are out of date, and faded
         actions: :lit,                      # or :always; see below
         header: %{
+          # A title makes the pane look like a SearchPane: small type, and a close
+          # and a gear beside it. This key may be left out.
+          title: "MY ROWS",
+          # What is under the gear: rows of ScenicWidgets.Menu.Model, of which it
+          # has the toggles, items, segmented controls and selects. No gear without.
+          settings: [%Model.Toggle{id: :all, label: "Show all", checked?: false}],
           # What is chosen between, over everything else. May be left out.
           controls: [
             %{kind: :segmented,
@@ -57,10 +63,11 @@ defmodule ScenicWidgets.RowPane do
         empty: nil | %{text: "Nothing here", action: nil | %{id: :clear, label: "Clear"}}
       }
 
-  A row (every key is required, `expanded?` for a branch only):
+  A row (every key is required, `expanded?` for a branch or a section only; and
+  there may be a `tone:`, for the name):
 
       %{id: term, label: "a.ex", sublabel: nil | "lib", depth: 0,
-        kind: :leaf | :branch | :note, expanded?: true,
+        kind: :leaf | :branch | :section | :note, expanded?: true,
         badge: nil | %{text: "M", tone: :good},
         trailing: [%{text: "+12", tone: :good}],
         marker: nil | :dot, struck?: false, check: nil | boolean | :mixed,
@@ -70,6 +77,13 @@ defmodule ScenicWidgets.RowPane do
   place of its trailing texts; or, in a model with `actions: :always`, all the
   time and beside them. A `:note` is a row that says something: nothing happens
   when it is clicked.
+
+  What is under a name makes every row two lines high; with `sublabels: :inline` in
+  the model (`:under` if it is not) it is after the name, and they are one.
+
+  A `:section` is a bar over a part of the list, like the one a search has its count
+  on: its trailing texts are beside its name, and a click anywhere on it but on its
+  actions asks to have it opened or shut.
 
   A button that cannot be used now has `enabled?: false`; the key may be left out.
 
@@ -90,6 +104,7 @@ defmodule ScenicWidgets.RowPane do
     * `{:set_model, model}`, `{:select, id | nil}`
     * `{:set_filter, text}` — silent: the host is not told what it just said
     * `{:update_frame, frame}`, `{:set_theme, theme}` (merged)
+    * `{:show_at, id, pixels}` — scroll that row to so far below the top of the list
     * `:focus`, `{:focus, :rows | :filter}`, `:blur`, `:clear_hover`
 
   ## Events out
@@ -104,6 +119,12 @@ defmodule ScenicWidgets.RowPane do
     * `{:row_pane, :header, id}` — anything in the header with an id, or the
       empty message's action
     * `{:row_pane, :filter_changed, text}`
+    * `{:row_pane, :setting, id, value}` — of a toggle or a choice the value asked
+      for, `:activate` for an item
+    * `{:row_pane, :settings_open, boolean}`
+    * `{:row_pane, :settings_rect, nil | %{x:, y:, width:, height:}}` — where the panel
+      of settings is, in the host's coordinates, each time that changes: it hangs out
+      of the pane, over what takes clicks of its own
     * `{:row_pane, :close}`, `{:row_pane, :escape}`
     * `{:row_pane, :clipboard_error, operation, reason}` — from the filter field
     * `{:focus_taken, id}` — clicked while it had no focus; it has taken it
@@ -118,7 +139,7 @@ defmodule ScenicWidgets.RowPane do
   use Scenic.Component, has_children: true
 
   alias ScenicWidgets.PrimaryModifier
-  alias ScenicWidgets.RowPane.{Reducer, Renderer, State}
+  alias ScenicWidgets.RowPane.{Reducer, Renderer, Settings, State}
   alias ScenicWidgets.SearchPane
   alias Widgex.Scroll.{Drag, ScrollRenderer}
 
@@ -138,7 +159,7 @@ defmodule ScenicWidgets.RowPane do
     request_input(scene, [:key, :codepoint, :cursor_scroll])
     if state.focused, do: capture_input(scene, :codepoint)
 
-    scene = scene |> assign(state: state, graph: graph) |> push_graph(graph)
+    scene = scene |> assign(state: state, graph: graph, leaving: nil) |> push_graph(graph)
     register_semantic_elements(scene, state)
     {:ok, scene}
   end
@@ -178,6 +199,9 @@ defmodule ScenicWidgets.RowPane do
     if state.header.filter, do: put_child(scene, Renderer.filter_id(), text)
     {:noreply, redraw(scene, state)}
   end
+
+  def handle_put({:show_at, id, below}, scene),
+    do: {:noreply, redraw(scene, State.show_at(scene.assigns.state, id, below))}
 
   def handle_put(:focus, scene), do: {:noreply, focus(scene, scene.assigns.state.keys)}
 
@@ -283,6 +307,13 @@ defmodule ScenicWidgets.RowPane do
       ),
       do: {:noreply, redraw(scene, Drag.move(state, State.body_frame(state), at))}
 
+  def handle_input(
+        {:cursor_pos, at},
+        _id,
+        %{assigns: %{state: %State{settings_drag: {_, _}} = state}} = scene
+      ),
+      do: {:noreply, redraw(scene, Settings.drag(state, at))}
+
   # A selection being dragged out in the filter field, wherever it leads.
   def handle_input(
         {:cursor_pos, at},
@@ -291,14 +322,19 @@ defmodule ScenicWidgets.RowPane do
       ),
       do: {:noreply, to_filter(scene, {:cursor_pos, in_filter(state, at)})}
 
-  def handle_input({:cursor_pos, at}, id, scene) when id in [nil, :row_pane_background],
-    do: {:noreply, redraw(scene, Reducer.hover(scene.assigns.state, at))}
+  # `:dropdown_bg` is the panel of settings.
+  @own [:row_pane_background, :dropdown_bg]
+
+  def handle_input({:cursor_pos, at}, id, scene) when id in [nil | @own] do
+    scene = if over_settings?(scene, at), do: stay(scene), else: leave(scene)
+    {:noreply, redraw(scene, Reducer.hover(scene.assigns.state, at))}
+  end
 
   # The pointer went to something that is not the pane, which gets no more moves.
-  def handle_input({:cursor_leave, _at}, :row_pane_background, scene),
-    do: {:noreply, redraw(scene, %{scene.assigns.state | hovered: nil})}
+  def handle_input({:cursor_leave, _at}, id, scene) when id in @own,
+    do: {:noreply, scene |> leave() |> redraw(%{scene.assigns.state | hovered: nil})}
 
-  def handle_input({:cursor_button, {:btn_left, 1, mods, at}}, :row_pane_background, scene),
+  def handle_input({:cursor_button, {:btn_left, 1, mods, at}}, id, scene) when id in @own,
     do: {:noreply, click(scene, State.hit_test(scene.assigns.state, at), {mods, at})}
 
   def handle_input({:cursor_button, {:btn_left, 0, mods, at}}, _id, scene) do
@@ -308,6 +344,10 @@ defmodule ScenicWidgets.RowPane do
       Drag.dragging?(state) ->
         :ok = release_input(scene, [:cursor_pos, :cursor_button])
         {:noreply, assign(scene, state: Drag.stop(state))}
+
+      state.settings_drag != nil ->
+        :ok = release_input(scene, [:cursor_pos, :cursor_button])
+        {:noreply, assign(scene, state: %{state | settings_drag: nil})}
 
       state.filter_drag? ->
         :ok = release_input(scene, [:cursor_pos, :cursor_button])
@@ -369,6 +409,24 @@ defmodule ScenicWidgets.RowPane do
 
   # ── The mouse ────────────────────────────────────────────────────────────
 
+  # The panel of settings goes when something else is pressed, which then does what
+  # it does as well. But for the gear, which would open it again.
+  defp click(%{assigns: %{state: %State{settings_open?: true} = state}} = scene, target, press)
+       when target != :gear and target != :panel and
+              not (is_tuple(target) and elem(target, 0) in [:setting, :bar]) do
+    state |> Settings.open(false) |> settle(scene) |> click(target, press)
+  end
+
+  defp click(scene, {:bar, :thumb}, {_mods, at}) do
+    :ok = capture_input(scene, [:cursor_pos, :cursor_button])
+    assign(scene, state: Settings.grab(scene.assigns.state, at))
+  end
+
+  # The keys stay where they are.
+  defp click(scene, target, _press)
+       when target == :panel or (is_tuple(target) and elem(target, 0) in [:setting, :bar]),
+       do: scene.assigns.state |> Settings.press(target) |> settle(scene)
+
   defp click(scene, :filter, {mods, at}) do
     scene = take_focus(scene, :filter)
     state = scene.assigns.state
@@ -377,6 +435,13 @@ defmodule ScenicWidgets.RowPane do
     scene
     |> to_filter({:cursor_button, {:btn_left, 1, mods, in_filter(state, at)}})
     |> assign(state: %{state | filter_drag?: true})
+  end
+
+  # Escape is to shut the panel, so the pane has the keyboard; and whoever was typing
+  # in the filter goes on there.
+  defp click(scene, :gear, _press) do
+    scene = take_focus(scene, scene.assigns.state.keys)
+    scene.assigns.state |> Reducer.click(:gear) |> settle(scene)
   end
 
   defp click(scene, target, _press) do
@@ -391,8 +456,54 @@ defmodule ScenicWidgets.RowPane do
 
   defp wheel(scene, dy, at) do
     state = scene.assigns.state
-    if State.inside?(state, at), do: redraw(scene, Reducer.wheel(state, dy, at)), else: scene
+
+    cond do
+      state.settings_open? and Settings.over?(state, at) ->
+        redraw(scene, Settings.wheel(state, dy))
+
+      # Whoever scrolls what is behind a menu has finished with the menu.
+      state.settings_open? ->
+        state |> Settings.open(false) |> settle(scene)
+
+      State.inside?(state, at) ->
+        redraw(scene, Reducer.wheel(state, dy, at))
+
+      true ->
+        scene
+    end
   end
+
+  # ── The panel of settings ────────────────────────────────────────────────
+  #
+  # Like a menu it goes when the pointer has left it for a moment, though not while
+  # the pointer is still on the gear.
+
+  @leave_ms 220
+
+  defp over_settings?(%{assigns: %{state: %State{settings_open?: false}}}, _at), do: true
+  defp over_settings?(scene, at), do: Settings.over?(scene.assigns.state, at)
+
+  defp leave(%{assigns: %{leaving: nil, state: %State{settings_open?: true}}} = scene) do
+    ref = make_ref()
+    Process.send_after(self(), {:settings_left, ref}, @leave_ms)
+    assign(scene, leaving: ref)
+  end
+
+  defp leave(scene), do: scene
+
+  defp stay(scene), do: assign(scene, leaving: nil)
+
+  @impl GenServer
+  def handle_info({:settings_left, ref}, %{assigns: %{leaving: ref, state: state}} = scene) do
+    scene = assign(scene, leaving: nil)
+
+    if state.settings_open?,
+      do: {:noreply, state |> Settings.open(false) |> settle(scene)},
+      else: {:noreply, scene}
+  end
+
+  # The pointer came back.
+  def handle_info({:settings_left, _stale}, scene), do: {:noreply, scene}
 
   # ── From the filter field ────────────────────────────────────────────────
 
@@ -414,6 +525,11 @@ defmodule ScenicWidgets.RowPane do
 
   defp redraw(scene, state) do
     old = scene.assigns.state
+    rect = Settings.rect(state)
+
+    if rect != Settings.rect(old),
+      do: send_parent_event(scene, {state.tag, :settings_rect, rect})
+
     graph = Renderer.update(scene.assigns.graph, old, state)
     scene = scene |> assign(state: state, graph: graph) |> push_graph(graph)
 
@@ -434,7 +550,8 @@ defmodule ScenicWidgets.RowPane do
 
   @doc """
   The name something in the pane has in the semantic layer: `:row_pane_close`,
-  `:row_pane_filter`, `{:header, id}` as `:row_pane_header_<id>`, and by row id
+  `:row_pane_gear`, `:row_pane_filter`, `{:setting, id}` as `:row_pane_setting_<id>`
+  and a choice of it as `:row_pane_setting_<id>_<value>`, `{:header, id}` as `:row_pane_header_<id>`, and by row id
   `{:row, id}`, `{:toggle, id}`, `{:check, id}` and `{:action, id, action_id}`
   as `:row_pane_row_<id>`, `:row_pane_toggle_<id>`, `:row_pane_check_<id>` and
   `:row_pane_action_<action_id>_<id>`. The parts of a tuple id are joined by
@@ -442,7 +559,7 @@ defmodule ScenicWidgets.RowPane do
   A pane with another `:tag` has names that begin with that.
   """
   def semantic_id(tag \\ :row_pane, part)
-  def semantic_id(tag, part) when part in [:close, :filter], do: name("#{tag}_#{part}")
+  def semantic_id(tag, part) when part in [:close, :gear, :filter], do: name("#{tag}_#{part}")
   def semantic_id(tag, {kind, id}), do: name("#{tag}_#{kind}_#{text(id)}")
 
   def semantic_id(tag, {:action, id, action_id}),
@@ -462,7 +579,8 @@ defmodule ScenicWidgets.RowPane do
     pane = state.id
 
     entries =
-      for {id, x, y, w, h, label, value} <- header_names(state) ++ body_names(state),
+      for {id, x, y, w, h, label, value} <-
+            header_names(state) ++ body_names(state) ++ settings_names(state),
           into: %{} do
         {{{:row_pane, pane}, id},
          %Scenic.Semantic.Compiler.Entry{
@@ -500,12 +618,19 @@ defmodule ScenicWidgets.RowPane do
 
   defp register_semantic_elements(_scene, _state), do: :ok
 
+  defp settings_names(state) do
+    for {part, x, y, w, h, label, value} <- Settings.names(state),
+        do: {semantic_id(state.tag, part), x, y, w, h, label, value}
+  end
+
   defp header_names(state) do
     for %{x: x, y: y, w: w, h: h} = widget <- State.header_widgets(state),
         {id, label, value} <- header_name(widget, state),
         do: {semantic_id(state.tag, id), x, y, w, h, label, value}
   end
 
+  defp header_name(%{id: :title}, _state), do: []
+  defp header_name(%{id: :gear}, state), do: [{:gear, "Settings", state.settings_open?}]
   defp header_name(%{id: :close}, _state), do: [{:close, "Close", nil}]
   defp header_name(%{id: :filter}, state), do: [{:filter, "Filter", state.filter_text}]
 

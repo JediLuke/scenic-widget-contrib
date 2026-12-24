@@ -55,7 +55,7 @@ defmodule ScenicWidgets.Tooltip do
     id = Keyword.get(opts, :id, :tooltip)
     font_size = Map.get(theme, :tooltip_font_size, @default_font_size)
     width = width(text, Map.get(theme, :font, :roboto), font_size)
-    height = font_size + @padding * 2
+    height = height(text, font_size)
 
     Primitives.group(
       graph,
@@ -66,21 +66,41 @@ defmodule ScenicWidgets.Tooltip do
           stroke: {1, Map.get(theme, :tooltip_border, {95, 95, 95})},
           id: :"#{id}_bg"
         )
-        |> Primitives.text(text,
-          fill: Map.get(theme, :tooltip_text, :white),
-          font: Map.get(theme, :font, :roboto),
-          font_size: font_size,
-          translate: {@padding, font_size + div(@padding, 2)},
-          id: :"#{id}_text"
-        )
+        |> lines(text, theme, font_size, :"#{id}_text")
       end,
       id: id,
       translate: {fit_x(x + 10, width, available_width), y + 4}
     )
   end
 
+  # One after another, for a text with line breaks in it.
+  defp lines(graph, text, theme, font_size, id) do
+    for {line, i} <- text |> String.split("\n") |> Enum.with_index(), reduce: graph do
+      g ->
+        Primitives.text(g, line,
+          fill: Map.get(theme, :tooltip_text, :white),
+          font: Map.get(theme, :font, :roboto),
+          font_size: font_size,
+          translate: {@padding, font_size + div(@padding, 2) + i * line_height(font_size)},
+          id: if(i == 0, do: id, else: {id, i})
+        )
+    end
+  end
+
+  defp line_height(font_size), do: font_size + 4
+
+  @doc "How high the label will be."
+  def height(text, font_size) do
+    breaks = length(String.split(text, "\n")) - 1
+    font_size + @padding * 2 + breaks * line_height(font_size)
+  end
+
   @doc "How wide the label will be, measured rather than guessed where possible."
   def width(text, font, font_size) do
+    text |> String.split("\n") |> Enum.map(&line_width(&1, font, font_size)) |> Enum.max()
+  end
+
+  defp line_width(text, font, font_size) do
     measured =
       case TextHelper.measure_text(text, font: font, font_size: font_size) do
         {:ok, width} -> width

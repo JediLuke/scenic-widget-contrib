@@ -29,6 +29,7 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
 
   alias Scenic.Graph
   alias Scenic.Primitives
+  alias ScenicWidgets.PaneLook
   alias ScenicWidgets.SearchPane.State
 
   # Where a match's highlight rectangle sits relative to the text baseline.
@@ -83,22 +84,12 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
       id: :search_pane_status_rule,
       stroke: {1, theme.border}
     )
-    # The pane says what it is, and says it properly: it was set in the same
-    # small dim type as a row label, which made the top of the pane read as
-    # another result rather than as a title.
-    |> Primitives.text("SEARCH",
-      id: :search_pane_title,
-      translate: {theme.padding, theme.padding + theme.row_height - 4},
-      fill: theme.text,
-      font: theme.font,
-      font_size: theme.font_size
-    )
+    |> Primitives.text("SEARCH", [id: :search_pane_title] ++ PaneLook.title_opts(theme))
   end
 
   defp update_backdrop(graph, %State{theme: theme} = state) do
     height = State.header_height(state)
     width = state.frame.size.width
-    close = Enum.find(State.header_widgets(state), &(&1.id == :close))
 
     graph
     |> Graph.modify(:search_pane_background, fn p ->
@@ -118,20 +109,7 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
     |> Graph.modify(:search_pane_header_rule, fn p ->
       Primitives.line(p, {{0, height}, {width, height}}, stroke: {1, theme.border})
     end)
-    |> Graph.modify(:search_pane_title, fn p ->
-      Primitives.text(p, "SEARCH",
-        translate: {theme.padding, theme.padding + theme.row_height - 6},
-        fill: theme.heading,
-        font_size: theme.small_font_size
-      )
-    end)
-    |> Graph.modify(:search_pane_close_glyph, fn p ->
-      Primitives.text(p, "×",
-        translate: {close.x + 4, close.y + close.h - 6},
-        fill: theme.dim_text,
-        font_size: theme.font_size
-      )
-    end)
+    |> Graph.modify(:search_pane_title, &Primitives.text(&1, "SEARCH", PaneLook.title_opts(theme)))
   end
 
   @doc """
@@ -746,24 +724,8 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
     end)
   end
 
-  # The close, drawn rather than typed — a text "×" cannot be made to line up
-  # in a box, and this one needs to be the size of the closes on the tabs.
-  defp render_header_widget(graph, %{id: :close} = w, %State{theme: theme} = state) do
-    cx = w.x + w.w / 2
-    cy = w.y + w.h / 2
-    r = 5
-
-    graph
-    |> hover_row(w, state)
-    |> Primitives.line({{cx - r, cy - r}, {cx + r, cy + r}},
-      stroke: {1.8, theme.text},
-      cap: :round
-    )
-    |> Primitives.line({{cx + r, cy - r}, {cx - r, cy + r}},
-      stroke: {1.8, theme.text},
-      cap: :round
-    )
-  end
+  defp render_header_widget(graph, %{id: :close} = w, %State{theme: theme} = state),
+    do: graph |> hover_row(w, state) |> PaneLook.cross(w, theme)
 
   # A scope row, drawn in the header now. Same shape as a body row — a
   # caret, a tick and a name — but it belongs to the settings section, so it
@@ -824,72 +786,24 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
     )
   end
 
-  # The disclosure for the search settings: a caret and a word, not three dots.
-  # A control that hides something should say what it is hiding.
-  # The settings, as a cog on the status bar. DRAWN, not typed: IBM Plex Mono
-  # has no U+2699, and Scenic draws a missing glyph as an empty box — the same
-  # reason the disclosure triangles are drawn and the shortcuts are spelled
-  # "Cmd" rather than "⌘".
+  # The settings, as a cog on the status bar.
   #
-  # A ring with spokes standing out of it, which is what a gear is at this
-  # size; teeth as rotated rectangles at 24px come out as mush.
+  # Lit for as long as the panel is open, not just while the pointer is on it. A
+  # menubar does this, and it is what stops an open dropdown looking orphaned from
+  # the button that opened it. And lit more strongly than one merely under the
+  # pointer, so you can tell which of the two is happening.
   defp render_header_widget(graph, %{id: :domain_header} = w, %State{theme: theme} = state) do
-    cx = w.x + w.w / 2
-    cy = w.y + w.h / 2
-    colour = if state.domain_open?, do: theme.text, else: theme.dim_text
-
     graph
-    |> then(fn g ->
-      # Lit for as long as the panel is open, not just while the pointer is on
-      # it. A menubar does this, and it is what stops an open dropdown looking
-      # orphaned from the button that opened it.
-      # Active and hovered are DIFFERENT, as they are in IconMenu: the button
-      # of an open menu is lit more strongly than one merely under the
-      # pointer, so you can tell which of the two is happening.
-      cond do
-        state.domain_open? ->
-          Primitives.rrect(g, {w.w, w.h, @panel_row_radius},
-            fill: theme.button_background,
-            translate: {w.x, w.y}
-          )
-
-        true ->
-          hover_row(g, w, state)
-      end
-    end)
-    |> Primitives.circle(5, stroke: {1.6, colour}, translate: {cx, cy})
-    |> cog_teeth(cx, cy, colour)
-    |> Primitives.circle(1.6, fill: colour, translate: {cx, cy})
-  end
-
-  @cog_teeth 8
-  defp cog_teeth(graph, cx, cy, colour) do
-    Enum.reduce(0..(@cog_teeth - 1), graph, fn i, g ->
-      angle = i * 2 * :math.pi() / @cog_teeth
-      {dx, dy} = {:math.cos(angle), :math.sin(angle)}
-
-      Primitives.line(
-        g,
-        {{cx + dx * 5.5, cy + dy * 5.5}, {cx + dx * 8.5, cy + dy * 8.5}},
-        stroke: {1.6, colour},
-        cap: :round
+    |> then(
+      &if(state.domain_open?,
+        do: PaneLook.light(&1, w, theme.button_background),
+        else: hover_row(&1, w, state)
       )
-    end)
+    )
+    |> PaneLook.gear(w, state.domain_open?, theme)
   end
 
-  # A disclosure triangle, DRAWN. Typed as a character it is a character the
-  # font may not have, and an empty box where the triangle should be is worse
-  # than no triangle at all.
-  defp caret(graph, cx, cy, open?, colour) do
-    r = 3.5
-
-    points =
-      if open?,
-        do: {{cx - r, cy - r / 2}, {cx + r, cy - r / 2}, {cx, cy + r}},
-        else: {{cx - r / 2, cy - r}, {cx + r, cy}, {cx - r / 2, cy + r}}
-
-    Primitives.triangle(graph, points, fill: colour)
-  end
+  defp caret(graph, cx, cy, open?, colour), do: PaneLook.caret(graph, cx, cy, open?, colour)
 
   # A domain option, drawn as a tick box and a sentence — these are choices
   # about where to look, and a two-letter glyph could not say which is which.
@@ -923,12 +837,8 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   end
 
   # Header controls light up under the pointer, like the rows do.
-  defp hover_row(graph, %{id: id} = w, %State{hovered: id, theme: theme}) do
-    Primitives.rrect(graph, {w.w, w.h, @panel_row_radius},
-      fill: theme.row_hover,
-      translate: {w.x, w.y}
-    )
-  end
+  defp hover_row(graph, %{id: id} = w, %State{hovered: id, theme: theme}),
+    do: PaneLook.light(graph, w, theme.row_hover)
 
   defp hover_row(graph, _w, _state), do: graph
 

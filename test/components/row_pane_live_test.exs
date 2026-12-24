@@ -438,4 +438,74 @@ defmodule ScenicWidgets.RowPaneLiveTest do
     assert_in_delta state(ctx).scroll.offset_y, body, 45
     assert events() == []
   end
+
+  test "the settings are pressed by name, and the host hears of them and where they are" do
+    ctx = start(titled(rows(1..5)))
+    refute named?(ctx, :row_pane_setting_all)
+    click_name(ctx, :row_pane_gear)
+    {x, y} = @pin
+
+    assert [
+             {:focus_taken, :my_rows},
+             {:row_pane, :settings_rect, %{x: left, y: top}},
+             {:row_pane, :settings_open, true}
+           ] = events()
+
+    assert left > x and top > y
+    click_name(ctx, :row_pane_setting_all)
+    click_name(ctx, :row_pane_setting_look_list)
+    assert events() == [{:row_pane, :setting, :all, true}, {:row_pane, :setting, :look, :list}]
+    click_name(ctx, :row_pane_setting_order)
+    assert_receive {:event, {:row_pane, :settings_rect, %{height: _}}}
+    click_name(ctx, :row_pane_setting_order_size)
+    assert {:row_pane, :setting, :order, :size} in events()
+    key(ctx, :key_esc)
+
+    assert events() == [
+             {:row_pane, :settings_rect, nil},
+             {:row_pane, :settings_open, false}
+           ]
+
+    key(ctx, :key_esc)
+    assert events() == [{:row_pane, :escape}]
+  end
+
+  test "the settings go when the pointer has left them, and not while it is on them" do
+    ctx = start(titled(rows(1..5)))
+    click_name(ctx, :row_pane_gear)
+    send_input(ctx, {:cursor_pos, {300, 400}})
+    click_name(ctx, :row_pane_gear)
+    click_name(ctx, :row_pane_gear)
+    Process.sleep(300)
+    assert state(ctx).settings_open?
+    send_input(ctx, {:cursor_pos, {100, 400}})
+    assert state(ctx).settings_open?
+    Process.sleep(300)
+    refute state(ctx).settings_open?
+  end
+
+  test "a press elsewhere shuts the settings, and does what it does" do
+    ctx = start(titled(rows(1..12)))
+    click_name(ctx, :row_pane_gear)
+    events()
+    click_name(ctx, :row_pane_row_11)
+    refute state(ctx).settings_open?
+    assert {:row_pane, :activate, 11} in events()
+  end
+
+  test "a field that comes can be typed in at once, and the keys are the rows' when it goes" do
+    ctx = start(titled(rows(1..5)))
+    put(ctx, :focus)
+    put(ctx, {:set_model, titled(rows(1..5), %{filter: %{placeholder: "filter…"}})})
+    put(ctx, {:focus, :filter})
+    type(ctx, "ab")
+    assert state(ctx).filter_text == "ab"
+    put(ctx, {:set_model, titled(rows(1..5))})
+    assert state(ctx).keys == :rows
+    put(ctx, {:set_filter, ""})
+    events()
+    key(ctx, :key_down)
+    key(ctx, :key_enter)
+    assert [{:row_pane, :activate, _}] = events()
+  end
 end

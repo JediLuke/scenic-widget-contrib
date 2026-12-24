@@ -20,6 +20,7 @@ defmodule ScenicWidgets.SearchPane.State do
   what it now holds.
   """
 
+  alias ScenicWidgets.PaneLook
   alias Widgex.Scroll.ScrollState
 
   @default_theme %{
@@ -65,7 +66,7 @@ defmodule ScenicWidgets.SearchPane.State do
   def slider_width(theme), do: round(2 * (4 * theme.small_font_size * 0.6) + 16)
 
   @doc "A square control on the status bar: the cog, and the clear button."
-  def button_size(theme), do: round(theme.row_height * 0.9)
+  def button_size(theme), do: PaneLook.button_size(theme)
 
   @doc "The disclosure column down the left of the query and replace rows."
   def caret_width(theme), do: round(theme.row_height * 0.67)
@@ -73,14 +74,7 @@ defmodule ScenicWidgets.SearchPane.State do
   @doc "One of the `Aa` / `.*` toggles inside the query field."
   def toggle_width(theme), do: round(theme.small_font_size * 1.6)
 
-  # Air inside the settings box. IconMenu's dropdown_padding, because these
-  # are the same kind of object and should not disagree about their margins.
-  @settings_pad 4
-
-  # How wide the panel is, as a fraction of the pane. Narrower than the pane
-  # itself, so its edges land inside rather than on the pane's own — a panel
-  # exactly as wide as what is behind it does not look like a panel.
-  @settings_width_ratio 0.86
+  @settings_pad PaneLook.settings_pad()
 
   # How many rows either side of the viewport are drawn anyway, so that
   # scrolling a notch does not rebuild the body.
@@ -283,7 +277,6 @@ defmodule ScenicWidgets.SearchPane.State do
     fh = theme.field_height
     caret_w = caret_width(theme)
     toggle_w = toggle_width(theme)
-    button_w = button_size(theme) + 2
     gap = 6
 
     title_y = pad
@@ -322,13 +315,7 @@ defmodule ScenicWidgets.SearchPane.State do
         # A close button the size of the ones on the tabs, with room around it.
         # It was 18px square and unhighlighted — smaller than every other close
         # in the application and easy to miss entirely.
-        %{
-          id: :close,
-          x: width - pad - button_w,
-          y: title_y - 4,
-          w: button_w,
-          h: button_w
-        },
+        Map.put(PaneLook.close_rect(theme, width), :id, :close),
         # The disclosure for the replacement row, on the left where a control
         # that opens another row belongs. It spans both rows when open, so its
         # highlight covers what it opened.
@@ -569,35 +556,8 @@ defmodule ScenicWidgets.SearchPane.State do
     }
   end
 
-  @doc """
-  The pane's theme, said in the words a menu dropdown uses.
-
-  The pane and the menubar name their colours differently — one talks about
-  panes and rows, the other about dropdowns and items — and the panel needs
-  the second. Translated in one place rather than by giving the pane a second
-  set of theme keys nobody else would ever set.
-  """
-  def dropdown_theme(%__MODULE__{theme: theme}) do
-    %{
-      font: theme.font,
-      dropdown_bg: theme.header_background,
-      dropdown_border: Map.get(theme, :menu_border, theme.border),
-      dropdown_padding: @settings_pad,
-      dropdown_item_height: theme.row_height,
-      dropdown_font_size: theme.small_font_size,
-      dropdown_divider_height: 13,
-      dropdown_column_gap: 24,
-      # What IconMenu lights ITS rows with — the accent — supplied by the host
-      # so the two panels cannot drift apart. Two dead ends worth recording:
-      # the pane's `row_hover` is the same colour as this panel's own
-      # background and lit nothing at all, and a DAMPED accent was tried across
-      # every palette and rejected on sight. The row under the pointer is the
-      # one thing in an open menu you are addressing; quieter is not better.
-      item_hover_bg: Map.get(theme, :menu_row_hover, theme.button_active),
-      item_text_color: theme.text,
-      item_hover_text_color: Map.get(theme, :menu_row_hover_text, theme.button_text)
-    }
-  end
+  @doc "The pane's theme, said in the words a menu dropdown uses."
+  def dropdown_theme(%__MODULE__{theme: theme}), do: PaneLook.dropdown_theme(theme)
 
   @doc """
   Where the settings panel goes, and where each row sits inside it.
@@ -704,31 +664,17 @@ defmodule ScenicWidgets.SearchPane.State do
     Widgex.Frame.new(%{pin: {x, y}, size: {width, settings_height(state)}})
   end
 
-  # Where the panel hangs, and how wide — the one part of a dropdown that is
+  # Where the panel hangs, and how wide: the one part of a dropdown that is
   # genuinely the host's business.
-  #
-  # Hung off the cog rather than off the pane: a third of it to the left of
-  # the button, two thirds to the right. Flush with the pane's own edges it
-  # read as part of the pane; offset like this it reads as something in front
-  # of, and hanging from, the control that opened it — and it leaves the search
-  # box above it and the results below it visible at the edges, which is most
-  # of what tells you the pane is still there underneath.
   defp settings_anchor(%__MODULE__{frame: frame, theme: theme} = state) do
-    # Plus room for a scrollbar if this panel is going to have one. The ratio
-    # is chosen against the LABELS; a bar drawn inside it takes 16px back out
-    # of every row, and "Use exclude settings & ignore files" is not a label
-    # with 16px to spare.
-    bar =
-      ScenicWidgets.Menu.Dropdown.bar_lane(
-        settings_rows(state),
-        dropdown_theme(state),
-        settings_max_height(state)
-      )
-
-    width = round(frame.size.width * @settings_width_ratio) + bar
-    centre = settings_button_x(state) + button_size(theme) / 2
-
-    {round(centre - width / 3), settings_top(state), width}
+    PaneLook.settings_anchor(
+      settings_rows(state),
+      theme,
+      frame.size.width,
+      settings_button_x(state) + button_size(theme) / 2,
+      settings_top(state),
+      settings_max_height(state)
+    )
   end
 
   @doc "Where the cog sits on the status bar."
