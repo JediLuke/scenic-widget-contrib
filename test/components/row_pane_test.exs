@@ -251,6 +251,17 @@ defmodule ScenicWidgets.RowPaneTest do
       narrow = State.row_layout(pane(model, %{frame: frame}), 0)
       assert narrow.trailing == []
       assert String.length(narrow.label) >= 10
+      assert Enum.map(narrow.actions, & &1.id) == [:undo, :go]
+
+      # Narrower still the last one is what is left of them, until they are wanted.
+      frame = Frame.new(%{pin: {0, 0}, size: {120, 400}})
+      narrow = pane(model, %{frame: frame})
+      layout = State.row_layout(narrow, 0)
+      assert Enum.map(layout.actions, & &1.id) == [:go]
+      assert String.length(layout.label) >= 6
+      hovered = Reducer.hover(narrow, at_label(narrow, 0))
+      assert [%{id: :undo}, go] = State.row_layout(hovered, 0).actions
+      assert [^go] = layout.actions
     end
 
     test "a row that only says something does nothing" do

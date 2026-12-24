@@ -577,7 +577,8 @@ defmodule ScenicWidgets.RowPane.State do
   Everything in the row at `index`, measured from the row's own corner. The
   actions take the trailing texts' place while the pointer or the cursor is on
   the row, or are at the right of them all the time, and are always where a click
-  finds them. Where the name would be left too little room the texts give way.
+  finds them. Where the name would be left too little room the texts give way, and
+  then all the actions but the last, until the pointer or the cursor is there.
   """
   def row_layout(%__MODULE__{theme: theme} = state, index) do
     row = row_at(state, index)
@@ -592,7 +593,10 @@ defmodule ScenicWidgets.RowPane.State do
     badge_width = if row.badge, do: text_width(state, row.badge.text, size) + advance, else: 0
     label_x = x + badge_width
 
-    actions = actions(row, right, theme)
+    crowded? = right - label_x < actions_width(row, theme) + least(row, 8) * advance
+    last_only? = state.always? and crowded? and not lit?(state, index)
+    row_actions = if last_only?, do: Enum.take(row.actions, -1), else: row.actions
+    actions = actions(row_actions, right, theme)
     actions_left = Enum.min([right | Enum.map(actions, &(&1.x - @gap))])
 
     {trailing, trailing_left} =
@@ -607,10 +611,8 @@ defmodule ScenicWidgets.RowPane.State do
         {%{text: text, tone: tone, x: edge - width}, edge - width - @gap}
       end)
 
-    least = min(DisplayText.cells(row.label), 12) * advance
-
     {trailing, trailing_left} =
-      if state.always? and trailing_left - label_x < least,
+      if state.always? and trailing_left - label_x < least(row, 12) * advance,
         do: {[], actions_left},
         else: {trailing, trailing_left}
 
@@ -638,7 +640,12 @@ defmodule ScenicWidgets.RowPane.State do
     }
   end
 
-  defp actions(%{actions: actions}, right, theme) do
+  defp least(row, cells), do: min(DisplayText.cells(row.label), cells)
+
+  defp actions_width(%{actions: actions}, theme),
+    do: length(actions) * (theme.row_height + 1) + @gap
+
+  defp actions(actions, right, theme) do
     size = theme.row_height - 2
     count = length(actions)
 
