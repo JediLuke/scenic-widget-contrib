@@ -206,6 +206,12 @@ defmodule ScenicWidgets.RowPaneTest do
       assert {_state, [{:activate, 3}]} = click(state, at(state, 2, box))
     end
 
+    test "a box that is neither asks to be ticked" do
+      state = pane(model([row(1, %{check: :mixed})]))
+      box = State.row_layout(state, 0).check
+      assert {_state, [{:check, 1, true}]} = click(state, at(state, 0, box))
+    end
+
     test "a row's actions show under the pointer, in place of its counts" do
       actions = [
         %{id: :add, glyph: "+", tooltip: "Add"},

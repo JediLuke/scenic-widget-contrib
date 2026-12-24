@@ -46,11 +46,15 @@ defmodule ScenicWidgets.RowPane do
         kind: :leaf | :branch, expanded?: true,
         badge: nil | %{text: "M", tone: :good},
         trailing: [%{text: "+12", tone: :good}],
-        marker: nil | :dot, struck?: false, check: nil | boolean,
+        marker: nil | :dot, struck?: false, check: nil | boolean | :mixed,
         actions: [%{id: :undo, glyph: "x", tooltip: "Undo"}]}
 
   An action with a `key: :key_x` too answers that key, with Mod and Alt held,
   while its row is under the cursor and the keys are on the rows.
+
+  A `check` of `:mixed` is neither: a dash in the box, which a click asks to
+  have ticked. A model with a `check_key: :key_x` too has that key, with Mod and
+  Alt held, do what a click on the cursor row's box does.
 
   A sublabel is a second line; if any row has one, all rows are two lines high.
 

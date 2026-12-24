@@ -66,8 +66,16 @@ defmodule ScenicWidgets.RowPane.Reducer do
 
   def key(%State{} = state, _key), do: {state, []}
 
-  @doc "A key with the modifiers of an action's: the cursor row's action that has it."
+  @doc """
+  A key with the modifiers of an action's: the cursor row's tick box, if it is
+  the box's key, or else the row's action that has it.
+  """
   def action_key(%State{cursor: nil} = state, _key), do: {state, []}
+
+  def action_key(%State{check_key: key} = state, key) when key != nil do
+    row = State.cursor_row(state)
+    {state, if(row.check == nil, do: [], else: [row_event(row, :check)])}
+  end
 
   def action_key(%State{} = state, key) do
     row = State.cursor_row(state)
@@ -101,7 +109,7 @@ defmodule ScenicWidgets.RowPane.Reducer do
 
   defp row_event(row, nil), do: open(row)
   defp row_event(row, :toggle), do: {:toggle, row.id}
-  defp row_event(row, :check), do: {:check, row.id, not row.check}
+  defp row_event(row, :check), do: {:check, row.id, row.check != true}
   defp row_event(row, {:action, action_id}), do: {:action, row.id, action_id}
 
   @doc "The pointer moved."

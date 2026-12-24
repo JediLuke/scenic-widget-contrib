@@ -404,26 +404,30 @@ defmodule ScenicWidgets.RowPane.Renderer do
       stroke: {1.2, colour},
       translate: {rect.x, rect.y}
     )
-    |> then(fn g ->
-      if row.check do
-        {x, y, w} = {rect.x, rect.y, rect.w}
+    |> check_mark(row.check, rect, fade(theme.text, state))
+  end
 
-        Primitives.path(
-          g,
-          [
-            :begin,
-            {:move_to, x + w * 0.22, y + w * 0.52},
-            {:line_to, x + w * 0.42, y + w * 0.74},
-            {:line_to, x + w * 0.8, y + w * 0.26}
-          ],
-          stroke: {1.8, fade(theme.text, state)},
-          cap: :round,
-          join: :round
-        )
-      else
-        g
-      end
-    end)
+  defp check_mark(graph, false, _rect, _colour), do: graph
+
+  defp check_mark(graph, true, %{x: x, y: y, w: w}, colour) do
+    Primitives.path(
+      graph,
+      [
+        :begin,
+        {:move_to, x + w * 0.22, y + w * 0.52},
+        {:line_to, x + w * 0.42, y + w * 0.74},
+        {:line_to, x + w * 0.8, y + w * 0.26}
+      ],
+      stroke: {1.8, colour},
+      cap: :round,
+      join: :round
+    )
+  end
+
+  defp check_mark(graph, :mixed, %{x: x, y: y, w: w}, colour) do
+    Primitives.line(graph, {{x + w * 0.25, y + w / 2}, {x + w * 0.75, y + w / 2}},
+      stroke: {1.8, colour}
+    )
   end
 
   defp row_triangle(graph, %{toggle: nil}, _state), do: graph

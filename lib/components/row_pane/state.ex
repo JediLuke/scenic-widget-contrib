@@ -77,6 +77,8 @@ defmodule ScenicWidgets.RowPane.State do
     revealed_id: nil,
     cursor: nil,
     focused: false,
+    # The key that ticks the row under the cursor, with Mod and Alt held.
+    check_key: nil,
     # Who has the keys while the pane is focused, :rows or :filter.
     keys: :rows,
     filter_text: "",
@@ -109,15 +111,18 @@ defmodule ScenicWidgets.RowPane.State do
   # ── Changes from the host ────────────────────────────────────────────────
 
   @doc "Everything the host describes, replaced. What the user is doing stays."
-  def put_model(%__MODULE__{} = state, %{
-        rows: rows,
-        selected_id: selected_id,
-        busy?: busy?,
-        header: %{lines: _, close?: _, filter: _, buttons: _} = header,
-        empty: empty
-      })
+  def put_model(
+        %__MODULE__{} = state,
+        %{
+          rows: rows,
+          selected_id: selected_id,
+          busy?: busy?,
+          header: %{lines: _, close?: _, filter: _, buttons: _} = header,
+          empty: empty
+        } = model
+      )
       when is_list(rows) and is_boolean(busy?) do
-    %{state | header: header, empty: empty, busy?: busy?}
+    %{state | header: header, empty: empty, busy?: busy?, check_key: Map.get(model, :check_key)}
     |> put_rows(rows)
     |> find_first_match()
     |> resize_scroll()
@@ -164,7 +169,7 @@ defmodule ScenicWidgets.RowPane.State do
        )
        when is_binary(label) and is_integer(depth) and depth >= 0 and is_list(trailing) and
               marker in [nil, :dot] and is_boolean(struck?) and is_list(actions) and
-              check in [nil, true, false],
+              check in [nil, true, false, :mixed],
        do: check_kind(kind, row)
 
   defp check_kind(:leaf, _row), do: :ok

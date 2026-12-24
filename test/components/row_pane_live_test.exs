@@ -209,6 +209,19 @@ defmodule ScenicWidgets.RowPaneLiveTest do
     assert events() == []
   end
 
+  test "the model's key ticks the row under the cursor, if it has a box" do
+    rows = [row(1, %{check: true}), row(2, %{check: :mixed}), row(3)]
+    ctx = start(model(rows, %{check_key: :key_v}), %{focused: true})
+
+    for _ <- rows do
+      key(ctx, :key_down)
+      key(ctx, :key_v, [:alt, :ctrl])
+    end
+
+    key(ctx, :key_v)
+    assert events() == [{:row_pane, :check, 1, false}, {:row_pane, :check, 2, true}]
+  end
+
   test "only rows on screen have names, and they go when the rows do" do
     ctx = start(model(rows(1..1_000)))
     assert named?(ctx, :row_pane_row_1)
