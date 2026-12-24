@@ -147,6 +147,19 @@ defmodule ScenicWidgets.TextField do
   of the line numbers, which is there only while there are decorations and
   only when `show_line_numbers` is on.
 
+  ## Annotations
+
+  A column left of the line numbers for short notes on runs of lines, there only
+  while there are any (`ScenicWidgets.TextField.Annotations`), and only when
+  `show_line_numbers` is on:
+
+  - `annotation_source` — a Scenic.PubSub source publishing payloads, or nil for
+    none; or the put `{:set_annotations, payload | nil}`.
+  - `annotation_styles` — colours: `:text`, `:strong`, `:dim`, `:rule`,
+    `:hover_bg`, `:tip_bg`, `:tip_border`, `:tip_text` and `:tip_dim`.
+
+  A click in it is the host's: `{:annotation_clicked, id, line}`.
+
   ## Linked scrolling
 
   With `scroll_link: true` the field sends its parent
@@ -201,7 +214,7 @@ defmodule ScenicWidgets.TextField do
   use Scenic.Component, has_children: false
   require Logger
 
-  alias ScenicWidgets.TextField.{State, Renderer, Reducer}
+  alias ScenicWidgets.TextField.{Annotations, State, Renderer, Reducer}
   alias Scenic.Graph
 
   # How often a drag held past the view's edge scrolls on (QA B-115).
@@ -284,7 +297,11 @@ defmodule ScenicWidgets.TextField do
 
     # Build the expensive folded/wrapped projection once. Wheel events reuse
     # it; document or layout changes invalidate it through its cache key.
-    state = state |> hydrate_decorations(data) |> Renderer.prepare_display_cache()
+    state =
+      state
+      |> hydrate_decorations(data)
+      |> hydrate_annotations()
+      |> Renderer.prepare_display_cache()
 
     # A field created with its caret placed (a find bar re-created after a
     # zoom, its caret after the query) shows that caret: a long query was
@@ -312,6 +329,7 @@ defmodule ScenicWidgets.TextField do
     # Retained values arrive on subscribe like any other source.
     if state.highlight_source, do: Scenic.PubSub.subscribe(state.highlight_source)
     if state.decoration_source, do: Scenic.PubSub.subscribe(state.decoration_source)
+    if state.annotation_source, do: Scenic.PubSub.subscribe(state.annotation_source)
 
     # Request input for direct mode or store_backed mode
     # Only request keyboard input if editable - otherwise just register for mouse/scroll
@@ -359,6 +377,15 @@ defmodule ScenicWidgets.TextField do
     end
   end
 
+  defp hydrate_annotations(%State{annotation_source: nil} = state), do: state
+
+  defp hydrate_annotations(%State{} = state) do
+    case Scenic.PubSub.fetch(state.annotation_source) do
+      {:ok, payload} -> Reducer.put_annotations(state, payload)
+      {:error, :not_found} -> state
+    end
+  end
+
   defp scroll_to_first_visible_line(%State{} = state, %{first_visible_line: line})
        when is_integer(line) do
     {row, _col} = Renderer.source_to_display_cursor(state, {line, 1})
@@ -371,6 +398,7 @@ defmodule ScenicWidgets.TextField do
   # ===== INPUT HANDLING (Phase 2) =====
 
   def handle_input(input, _context, scene) do
+    scene = hover_annotations(input, scene)
     state = scene.assigns.state
 
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
@@ -391,21 +419,73 @@ defmodule ScenicWidgets.TextField do
           do: {:noreply, scene},
           else: take_input(input, scene)
 
-      # What a collapsed row stands for is the host's to show. A press on it is
-      # that and nothing else: the caret and the keyboard stay where they are.
+      # What a note or a collapsed row stands for is the host's to show. A press on
+      # it is that and nothing else: the caret and the keyboard stay where they are.
       {:cursor_button, {:btn_left, 1, _mods, coords}} when is_nil(state.gutter_menu) ->
-        case Reducer.collapsed_line_at(state, coords) do
-          nil ->
-            take_input(input, scene)
+        cond do
+          line = annotated_line_at(state, coords) ->
+            send_parent_event(scene, {:annotation_clicked, state.id, line})
+            {:noreply, scene}
 
-          line ->
+          line = Reducer.collapsed_line_at(state, coords) ->
             send_parent_event(scene, {:collapsed_clicked, state.id, line})
             {:noreply, scene}
+
+          true ->
+            take_input(input, scene)
         end
 
       _input ->
         take_input(input, scene)
     end
+  end
+
+  # The line whose note is at a point of the column, or nil elsewhere.
+  defp annotated_line_at(state, {x, y}) do
+    if x >= 0 and x < State.annotation_width(state) and y >= 0 and
+         y <= state.frame.size.height and not point_in_overlay?(state, {x, y}) do
+      row =
+        max(1, div(max(trunc(y + state.scroll.offset_y - 4), 0), State.line_height(state)) + 1)
+
+      if row <= Renderer.display_row_count(state) and
+           Renderer.row_kind(state, row) not in [:filler, :collapsed],
+         do: Renderer.display_to_source_line(state, row)
+    end
+  end
+
+  # How long the pointer rests on a note before more is said, which lies over the
+  # text: passing by must not show it.
+  @annotation_rest_ms 350
+
+  # Looked at before the input goes where it goes, and never in its way.
+  defp hover_annotations({:cursor_pos, at}, %{assigns: %{state: %{annotations: %{}}}} = scene) do
+    state = scene.assigns.state
+    busy? = state.text_drag == true or not is_nil(state.scrollbar_drag)
+    line = if not busy?, do: annotated_line_at(state, at)
+    key = line && Annotations.at(state.annotations, line)
+
+    if key == state.annotation_hover do
+      scene
+    else
+      if key != nil,
+        do: Process.send_after(self(), {:annotation_rested, key, line}, @annotation_rest_ms)
+
+      redraw(scene, state, %{state | annotation_hover: key, annotation_tip: nil})
+    end
+  end
+
+  # The text moves from under the pointer, or is about to.
+  defp hover_annotations(input, %{assigns: %{state: %{annotation_hover: key}}} = scene)
+       when key != nil and elem(input, 0) in [:cursor_scroll, :key, :codepoint, :cursor_button] do
+    state = scene.assigns.state
+    redraw(scene, state, Reducer.drop_annotation_hover(state))
+  end
+
+  defp hover_annotations(_input, scene), do: scene
+
+  defp redraw(scene, state, new_state) do
+    graph = Renderer.update_render(scene.assigns.graph, state, new_state)
+    scene |> assign(state: new_state, graph: graph) |> push_graph(graph)
   end
 
   defp take_input(input, scene) do
@@ -1123,7 +1203,7 @@ defmodule ScenicWidgets.TextField do
 
   Recognised keys include line numbers, matching braces, current-line/current-column
   highlights, wrapping, tab width, frame, colors, font, `highlight_styles`,
-  `decoration_styles`, `scroll_link`, `read_only`, `folding` and `host_keys`. Unknown keys are ignored.
+  `decoration_styles`, `annotation_styles`, `scroll_link`, `read_only`, `folding` and `host_keys`. Unknown keys are ignored.
   """
   @doc """
   Set the "an overlay owns the pointer" flag.
@@ -1149,6 +1229,9 @@ defmodule ScenicWidgets.TextField do
 
   # Row decorations without a source: what `decoration_source` would publish.
   def handle_put({:set_decorations, payload}, scene), do: put_decorations(scene, payload)
+
+  # Likewise annotations without a source.
+  def handle_put({:set_annotations, payload}, scene), do: put_annotations(scene, payload)
 
   # The other half of a scroll link moved. Moves the view and tells nobody,
   # which is what keeps two linked fields from answering each other.
@@ -1190,6 +1273,7 @@ defmodule ScenicWidgets.TextField do
           :gutter_menu_theme,
           :highlight_styles,
           :decoration_styles,
+          :annotation_styles,
           :scroll_link,
           :read_only,
           :host_keys,
@@ -1303,6 +1387,16 @@ defmodule ScenicWidgets.TextField do
     update_scene(scene, state, new_state)
   end
 
+  # Still on the same note, and nothing has happened to it: more is said.
+  def handle_info({:annotation_rested, key, line}, scene) do
+    state = scene.assigns.state
+
+    if state.annotation_hover == key and state.annotation_tip == nil and
+         Annotations.at(state.annotations, line) == key,
+       do: {:noreply, redraw(scene, state, %{state | annotation_tip: line})},
+       else: {:noreply, scene}
+  end
+
   # Released, or back inside the view: the tick stops (QA B-115).
   def handle_info(:drag_autoscroll, scene) do
     state = scene.assigns.state
@@ -1364,6 +1458,14 @@ defmodule ScenicWidgets.TextField do
       )
       when source != nil,
       do: put_decorations(scene, payload)
+
+  # Annotation-source snapshots: ScenicWidgets.TextField.Annotations, or nil.
+  def handle_info(
+        {{Scenic.PubSub, :data}, {source, payload, _ts}},
+        %{assigns: %{state: %State{annotation_source: source}}} = scene
+      )
+      when source != nil,
+      do: put_annotations(scene, payload)
 
   def handle_info({{Scenic.PubSub, :data}, {source, buf_state, _ts}}, scene) do
     if source == scene.assigns.state.source do
@@ -1509,9 +1611,12 @@ defmodule ScenicWidgets.TextField do
       # field that learns the id of the document it already shows (its first
       # snapshot) has not switched.
       new_state =
-        if buffer_switched? and state.buffer_id != nil,
-          do: Reducer.switch_decorations(state, %{new_state | buffer_id: incoming_uuid}),
-          else: Reducer.carry_decorations(state, new_state)
+        if buffer_switched? and state.buffer_id != nil do
+          shown = %{new_state | buffer_id: incoming_uuid}
+          Reducer.switch_annotations(state, Reducer.switch_decorations(state, shown))
+        else
+          Reducer.carry_annotations(state, Reducer.carry_decorations(state, new_state))
+        end
 
       # Update scroll content size when lines change (critical for horizontal scrolling)
       # This ensures the scroll state knows the actual content dimensions
@@ -1680,6 +1785,34 @@ defmodule ScenicWidgets.TextField do
       else: update_scene(scene, state, new_state, :layout)
   end
 
+  defp put_annotations(scene, payload) do
+    state = scene.assigns.state
+    new_state = state |> Reducer.put_annotations(payload) |> still_hovered()
+
+    cond do
+      new_state.annotations == state.annotations ->
+        {:noreply, assign(scene, state: new_state)}
+
+      new_state.line_number_width == state.line_number_width ->
+        {:noreply, redraw(scene, state, new_state)}
+
+      # The text has another width, and may be wrapped otherwise.
+      true ->
+        update_scene(scene, state, Reducer.keep_top_line(new_state, state), :layout)
+    end
+  end
+
+  # What is said of a line may be another thing now.
+  defp still_hovered(%State{annotation_hover: nil} = state), do: state
+
+  defp still_hovered(%State{annotation_hover: key, annotation_tip: line} = state) do
+    known? = state.annotations != nil and is_map_key(state.annotations.notes, key)
+
+    if known? and (line == nil or Annotations.at(state.annotations, line) == key),
+      do: state,
+      else: Reducer.drop_annotation_hover(state)
+  end
+
   # Without a store the text changes here, by many roads that all lead to
   # update_scene/4: the decorations follow it in one place. The reducer sized
   # the content, and followed the caret, by where they were before.
@@ -1730,6 +1863,13 @@ defmodule ScenicWidgets.TextField do
 
   defp update_scene(scene, old_state, new_state, cause \\ :user) do
     new_state = carry_decorations(old_state, new_state)
+
+    # With one it has been done.
+    new_state =
+      if new_state.input_mode == :store_backed,
+        do: new_state,
+        else: Reducer.carry_annotations(old_state, new_state)
+
     # Before drawing: the other half draws at the same time, not after.
     new_state = settle_link(scene, old_state, new_state, cause)
     report_hidden_caret(scene, old_state, new_state)

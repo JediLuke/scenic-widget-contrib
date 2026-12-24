@@ -48,7 +48,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   def row_top(%State{} = state, row),
     do: (row - 1) * State.line_height(state) + @multiline_row_y_offset
 
-  alias ScenicWidgets.TextField.Decorations
+  alias ScenicWidgets.TextField.{Annotations, Decorations}
   alias ScenicWidgets.TextField.MatchingBrace
   alias ScenicWidgets.TextField.Wrapping
   require Logger
@@ -167,6 +167,7 @@ defmodule ScenicWidgets.TextField.Renderer do
       old_state.folds != new_state.folds or
       old_state.highlights != new_state.highlights or
       old_state.highlight_styles != new_state.highlight_styles or
+      old_state.annotation_tip != new_state.annotation_tip or
       decorations_stale?(old_state, new_state) or
       scrollbars_differ?(old_state.scroll, new_state.scroll) or
       lines_need_rebuild?(old_state, new_state) or
@@ -215,6 +216,8 @@ defmodule ScenicWidgets.TextField.Renderer do
       old_state.folds != new_state.folds or
       old_state.fold_hover_line != new_state.fold_hover_line or
       old_state.decorations != new_state.decorations or
+      old_state.annotations != new_state.annotations or
+      old_state.annotation_hover != new_state.annotation_hover or
       (old_state.lines != new_state.lines and
          (length(old_state.lines) != length(new_state.lines) or
             length(wrap_lines(old_state)) != length(wrap_lines(new_state))))
@@ -407,36 +410,42 @@ defmodule ScenicWidgets.TextField.Renderer do
             # Render line numbers for each display line
             {gutter_first, gutter_last} = State.visible_display_range(state, length(line_mapping))
 
-            line_mapping
-            |> Enum.with_index(1)
-            |> Enum.filter(fn {_entry, n} -> n >= gutter_first and n <= gutter_last end)
-            |> Enum.reduce(inner_g, fn {{source_line_num, row_kind}, display_line_num}, g ->
-              y_pos = (display_line_num - 1) * line_height + line_height
-              # Right-align, clear of the mark column when there is one
-              x_pos = gutter_width - State.mark_column_width(state) - 10
+            rows =
+              line_mapping
+              |> Enum.with_index(1)
+              |> Enum.filter(fn {_entry, n} -> n >= gutter_first and n <= gutter_last end)
 
-              # Only show line number for first display line of each source line
-              line_text = if row_kind == :first, do: "#{source_line_num}", else: ""
+            rows
+            |> Enum.reduce(
+              render_annotations(inner_g, state, rows, line_height),
+              fn {{source_line_num, row_kind}, display_line_num}, g ->
+                y_pos = (display_line_num - 1) * line_height + line_height
+                # Right-align, clear of the mark column when there is one
+                x_pos = gutter_width - State.mark_column_width(state) - 10
 
-              g
-              |> maybe_render_fold_triangle(
-                state,
-                source_line_num,
-                display_line_num,
-                row_kind,
-                foldable_lines,
-                line_height
-              )
-              |> Primitives.text(
-                line_text,
-                translate: {x_pos, y_pos},
-                fill: state.colors.line_numbers,
-                font_size: state.font.size,
-                text_align: :right,
-                id: {:line_number, display_line_num}
-              )
-              |> render_decoration_mark(state, source_line_num, row_kind, y_pos)
-            end)
+                # Only show line number for first display line of each source line
+                line_text = if row_kind == :first, do: "#{source_line_num}", else: ""
+
+                g
+                |> maybe_render_fold_triangle(
+                  state,
+                  source_line_num,
+                  display_line_num,
+                  row_kind,
+                  foldable_lines,
+                  line_height
+                )
+                |> Primitives.text(
+                  line_text,
+                  translate: {x_pos, y_pos},
+                  fill: state.colors.line_numbers,
+                  font_size: state.font.size,
+                  text_align: :right,
+                  id: {:line_number, display_line_num}
+                )
+                |> render_decoration_mark(state, source_line_num, row_kind, y_pos)
+              end
+            )
           end,
           id: :gutter_content,
           # Only vertical scroll
@@ -462,7 +471,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     hovered? = state.fold_hover_line == source_line
 
     if MapSet.member?(foldable_lines, source_line) and (folded? or hovered?) do
-      cx = 7
+      cx = State.annotation_width(state) + 7
       # Line numbers are baseline-positioned at the bottom of the row. Their
       # optical centre is therefore below the geometric half-height.
       cy = display_line * line_height - state.font.size * 0.35
@@ -486,6 +495,136 @@ defmodule ScenicWidgets.TextField.Renderer do
 
   defp maybe_render_fold_triangle(graph, _state, _source, _display, _kind, _foldable, _height),
     do: graph
+
+  # ── The column of notes ──
+
+  defp render_annotations(graph, state, rows, line_height) do
+    case State.annotation_width(state) do
+      0 -> graph
+      width -> render_annotations(graph, state, rows, line_height, width)
+    end
+  end
+
+  defp render_annotations(graph, %State{annotations: annotations} = state, rows, height, width) do
+    # A line is where its first row is. The rows it is wrapped into are not said
+    # anything beside, but light up with it.
+    row_of = for {{line, :first}, row} <- rows, into: %{}, do: {line, row}
+
+    graph = annotation_hover(graph, state, rows, height, width)
+    lines = row_of |> Map.keys() |> Enum.sort()
+
+    annotations
+    |> Annotations.drawn(lines)
+    |> Enum.reduce(graph, fn {line, key, new?, said?}, graph ->
+      row = Map.fetch!(row_of, line)
+
+      graph
+      |> annotation_rule(state, new? and line > 1, row, height, width)
+      |> annotation_note(state, said?, Map.fetch!(annotations.notes, key), row, height)
+    end)
+  end
+
+  # Text is drawn a little below the top of its row: see State.click_to_cursor/2.
+  @row_top 4
+
+  defp annotation_hover(graph, %State{annotation_hover: nil}, _rows, _height, _width), do: graph
+
+  defp annotation_hover(graph, %State{annotation_hover: key} = state, rows, height, width) do
+    for {{line, kind}, row} <- rows,
+        kind != :filler,
+        Annotations.at(state.annotations, line) == key,
+        reduce: graph do
+      graph ->
+        Primitives.rect(graph, {width - 2, height},
+          fill: State.annotation_color(state, :hover_bg),
+          translate: {0, (row - 1) * height + @row_top}
+        )
+    end
+  end
+
+  defp annotation_rule(graph, _state, false, _row, _height, _width), do: graph
+
+  defp annotation_rule(graph, state, true, row, height, width) do
+    y = (row - 1) * height + @row_top
+
+    Primitives.line(graph, {{0, y}, {width - 2, y}},
+      stroke: {1, State.annotation_color(state, :rule)}
+    )
+  end
+
+  defp annotation_note(graph, _state, false, _note, _row, _height), do: graph
+
+  defp annotation_note(graph, state, true, %{text: text, tone: tone}, row, height) do
+    size = State.annotation_font_size(state)
+
+    Primitives.text(graph, text,
+      # The middles of the two sizes are level.
+      translate: {State.annotation_padding(), row * height - (state.font.size - size) * 0.35},
+      fill: State.annotation_color(state, tone),
+      font: state.font.name,
+      font_size: size,
+      id: {:annotation, row}
+    )
+  end
+
+  # What more there is to say of the line the pointer rests on: a panel over the
+  # text, under the line or, near the foot of the view, above it.
+  defp render_annotation_tip(graph, %State{annotation_tip: nil}, _width), do: graph
+
+  defp render_annotation_tip(graph, %State{annotation_tip: line} = state, content_width) do
+    key = Annotations.at(state.annotations, line)
+
+    case Map.fetch!(state.annotations.notes, key).tip do
+      [] -> graph
+      tip -> annotation_panel(graph, state, line, tip, content_width)
+    end
+  end
+
+  defp annotation_panel(graph, state, line, tip, content_width) do
+    size = State.annotation_font_size(state) + 1
+    char = State.char_width(state) * size / state.font.size
+    room = max(content_width - 40, 40)
+    fits = max(trunc(room / char), 1)
+
+    tip =
+      for text <- tip,
+          do:
+            if(String.length(text) > fits, do: String.slice(text, 0, fits - 1) <> "…", else: text)
+
+    width = (tip |> Enum.map(&String.length/1) |> Enum.max()) * char + 20
+    step = size * 1.35
+    height = length(tip) * step + 14
+
+    line_height = State.line_height(state)
+    {row, _col} = source_to_display_cursor(state, {line, 1})
+    top = (row - 1) * line_height + @row_top - state.scroll.offset_y
+    under = top + line_height + 4
+    y = if under + height > state.frame.size.height, do: max(top - height - 4, 0), else: under
+
+    Primitives.group(
+      graph,
+      fn g ->
+        g =
+          Primitives.rrect(g, {width, height, 4},
+            fill: State.annotation_color(state, :tip_bg),
+            stroke: {1, State.annotation_color(state, :tip_border)}
+          )
+
+        for {text, n} <- Enum.with_index(tip, 1), reduce: g do
+          g ->
+            Primitives.text(g, text,
+              translate: {10, 7 + n * step - size * 0.35},
+              fill: State.annotation_color(state, if(n == 1, do: :tip_text, else: :tip_dim)),
+              font: state.font.name,
+              font_size: size,
+              id: {:annotation_tip, n}
+            )
+        end
+      end,
+      id: :annotation_tip,
+      translate: {10, y}
+    )
+  end
 
   # The mark beside a decorated line's number, in the gutter's own column.
   defp render_decoration_mark(
@@ -642,6 +781,7 @@ defmodule ScenicWidgets.TextField.Renderer do
         )
         # Render scrollbars INSIDE content_group, after text, so they're on top
         |> render_scrollbars_in_content(state, content_width, frame_height)
+        |> render_annotation_tip(state, content_width)
         # The menu is repeated into each independently clipped layer. Scenic
         # compiles the gutter and document into separate scripts; a root-level
         # overlay could cover the gutter yet still sit beneath document glyphs.

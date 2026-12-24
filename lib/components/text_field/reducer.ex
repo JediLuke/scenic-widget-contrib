@@ -12,7 +12,7 @@ defmodule ScenicWidgets.TextField.Reducer do
   - {:event, event_data, state} - State changed, notify parent
   """
 
-  alias ScenicWidgets.TextField.Decorations
+  alias ScenicWidgets.TextField.{Annotations, Decorations}
   alias ScenicWidgets.TextField.State
   alias Widgex.Scroll.ScrollController
   alias Widgex.Scroll.ScrollState
@@ -2554,6 +2554,73 @@ defmodule ScenicWidgets.TextField.Reducer do
       %{new_state | decorations: decorations, late_decorations: nil},
       old_state
     )
+  end
+
+  @doc "An annotation payload from the host, taken or kept back as decorations are."
+  def put_annotations(%State{} = state, payload) do
+    case fitting_annotations(payload, state) do
+      nil when payload != nil ->
+        %{state | late_annotations: payload}
+
+      annotations ->
+        resize_annotations(%{state | late_annotations: nil, annotations: annotations}, state)
+    end
+  end
+
+  @doc "The annotations after an edit, as `carry_decorations/2`."
+  def carry_annotations(%State{lines: lines}, %State{lines: lines} = new_state), do: new_state
+
+  def carry_annotations(_old_state, %State{annotations: nil, late_annotations: nil} = new_state),
+    do: new_state
+
+  def carry_annotations(%State{} = old_state, %State{} = new_state) do
+    case fitting_annotations(new_state.late_annotations, new_state) do
+      nil ->
+        shift = &Annotations.shift_after_edit(&1, old_state.lines, new_state.lines)
+        %{new_state | annotations: shift.(new_state.annotations)}
+
+      annotations ->
+        resize_annotations(
+          %{new_state | annotations: annotations, late_annotations: nil},
+          old_state
+        )
+    end
+    |> drop_annotation_hover()
+  end
+
+  @doc "The annotations when another document is shown, as `switch_decorations/2`."
+  def switch_annotations(%State{} = old_state, %State{} = new_state) do
+    annotations = fitting_annotations(new_state.late_annotations, new_state)
+
+    %{new_state | annotations: annotations, late_annotations: nil}
+    |> drop_annotation_hover()
+    |> resize_annotations(old_state)
+  end
+
+  @doc "The pointer is not on them, or what it is on has changed."
+  def drop_annotation_hover(state), do: %{state | annotation_hover: nil, annotation_tip: nil}
+
+  defp fitting_annotations(nil, _state), do: nil
+
+  defp fitting_annotations(payload, state) do
+    annotations = Annotations.new(payload)
+
+    if describes_document?(payload, state.buffer_id) and
+         Annotations.fits?(annotations, state.lines),
+       do: annotations
+  end
+
+  # The column takes its width from the text, which may wrap otherwise then.
+  defp resize_annotations(state, old_state) do
+    if State.annotation_width(state) == State.annotation_width(old_state) do
+      state
+    else
+      state
+      |> State.recalculate_line_number_width()
+      |> State.recalculate_scroll_viewport()
+      |> update_scroll_content_size()
+      |> ScenicWidgets.TextField.Renderer.prepare_display_cache()
+    end
   end
 
   # The mark column comes and goes with the decorations, and takes its width

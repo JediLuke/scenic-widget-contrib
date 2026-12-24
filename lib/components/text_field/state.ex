@@ -213,6 +213,17 @@ defmodule ScenicWidgets.TextField.State do
     :late_decorations,
     :decoration_styles,
 
+    # The column left of the line numbers (ScenicWidgets.TextField.Annotations),
+    # sourced, shifted and kept back as decorations are. `annotation_styles` has
+    # its colours. `annotation_hover` is the key the pointer is on, and
+    # `annotation_tip` the line it rested on: nil until it has.
+    :annotation_source,
+    :annotations,
+    :late_annotations,
+    :annotation_styles,
+    :annotation_hover,
+    :annotation_tip,
+
     # Linked scrolling. With `scroll_link` the field tells its parent about
     # every scroll the user causes. `linked_scroll` is where the last
     # {:scroll_to, _} asked to be, before clamping (nil: never asked): the
@@ -421,6 +432,14 @@ defmodule ScenicWidgets.TextField.State do
       decorations: nil,
       late_decorations: nil,
       decoration_styles: Map.get(data, :decoration_styles, %{}),
+
+      # Annotations
+      annotation_source: Map.get(data, :annotation_source),
+      annotations: nil,
+      late_annotations: nil,
+      annotation_styles: Map.get(data, :annotation_styles, %{}),
+      annotation_hover: nil,
+      annotation_tip: nil,
 
       # Linked scrolling
       scroll_link: Map.get(data, :scroll_link, false),
@@ -742,6 +761,23 @@ defmodule ScenicWidgets.TextField.State do
       when key in [:filler_bg, :mark, :collapsed_bg, :collapsed_text],
       do: styles |> Map.take([key]) |> Enum.into(@default_decoration_colors) |> Map.fetch!(key)
 
+  # Greys again, and a tip that is a panel over either page.
+  @default_annotation_colors %{
+    text: {128, 128, 128},
+    strong: {150, 150, 150},
+    dim: {110, 110, 110},
+    rule: {128, 128, 128, 70},
+    hover_bg: {128, 128, 128, 45},
+    tip_bg: {40, 40, 44},
+    tip_border: {110, 110, 116},
+    tip_text: {230, 230, 230},
+    tip_dim: {170, 170, 176}
+  }
+
+  @doc "A colour of the annotation column: one of `annotation_styles`, or a grey."
+  def annotation_color(%__MODULE__{annotation_styles: styles}, key),
+    do: @default_annotation_colors |> Map.merge(styles) |> Map.fetch!(key)
+
   defp calculate_max_lines(frame, font) do
     line_height = font.size
     trunc(frame.size.height / line_height)
@@ -850,10 +886,31 @@ defmodule ScenicWidgets.TextField.State do
 
   @doc """
   The gutter's width in pixels for the text and decorations on show: the line
-  number column (`gutter_width/3`) and, right of it, the mark column.
+  number column (`gutter_width/3`), left of it the annotations, and right of it
+  the mark column.
   """
   def calculate_gutter_width(%__MODULE__{} = state),
-    do: gutter_width(state.show_line_numbers, state.lines, state.font) + mark_column_width(state)
+    do:
+      annotation_width(state) +
+        gutter_width(state.show_line_numbers, state.lines, state.font) + mark_column_width(state)
+
+  @annotation_padding 8
+
+  @doc "The width of the annotation column: none without annotations or line numbers."
+  def annotation_width(%__MODULE__{annotations: nil}), do: 0
+  def annotation_width(%__MODULE__{show_line_numbers: false}), do: 0
+
+  def annotation_width(%__MODULE__{annotations: %{columns: columns}} = state),
+    do: ceil(columns * annotation_char_width(state)) + 2 * @annotation_padding
+
+  def annotation_padding, do: @annotation_padding
+
+  @doc "Notes are smaller than the text: they are read one at a time."
+  def annotation_font_size(%__MODULE__{font: %{size: size}}), do: max(round(size * 0.62), 9)
+
+  @doc "How wide a character of a note is."
+  def annotation_char_width(%__MODULE__{font: %{size: size}} = state),
+    do: char_width(state) * annotation_font_size(state) / size
 
   @doc """
   The gutter column that decoration marks are drawn in. It exists only while
