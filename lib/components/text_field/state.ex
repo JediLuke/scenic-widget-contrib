@@ -66,6 +66,10 @@ defmodule ScenicWidgets.TextField.State do
     :border_sides,
     # Host says an overlay (menu/dialog) owns the pointer — ignore clicks
     :overlay_open,
+
+    # Rectangles of the field, %{x:, y:, width:, height:}, over which the host has
+    # drawn something small of its own: a press there is not this field's.
+    :covers,
     # Right-click menu anchored in the line-number gutter.
     :gutter_menu,
     :gutter_menu_theme,
@@ -224,6 +228,13 @@ defmodule ScenicWidgets.TextField.State do
     :annotation_hover,
     :annotation_tip,
 
+    # Buttons over marked runs of rows (ScenicWidgets.TextField.RowButtons): what is
+    # marked, how they look, and `{action, key}` of the one the pointer is on.
+    :button_source,
+    :buttons,
+    :button_styles,
+    :button_hover,
+
     # Linked scrolling. With `scroll_link` the field tells its parent about
     # every scroll the user causes. `linked_scroll` is where the last
     # {:scroll_to, _} asked to be, before clamping (nil: never asked): the
@@ -360,6 +371,7 @@ defmodule ScenicWidgets.TextField.State do
       placeholder: Map.get(data, :placeholder),
       border_sides: Map.get(data, :border_sides, [:top, :right, :bottom, :left]),
       overlay_open: Map.get(data, :overlay_open, false),
+      covers: Map.get(data, :covers, []),
       gutter_menu: nil,
       gutter_menu_theme: Map.get(data, :gutter_menu_theme),
       fold_level: Map.get(data, :fold_level, 1),
@@ -440,6 +452,12 @@ defmodule ScenicWidgets.TextField.State do
       annotation_styles: Map.get(data, :annotation_styles, %{}),
       annotation_hover: nil,
       annotation_tip: nil,
+
+      # Buttons over runs of rows
+      button_source: Map.get(data, :button_source),
+      buttons: nil,
+      button_styles: Map.get(data, :button_styles),
+      button_hover: nil,
 
       # Linked scrolling
       scroll_link: Map.get(data, :scroll_link, false),

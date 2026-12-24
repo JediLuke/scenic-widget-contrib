@@ -48,7 +48,7 @@ defmodule ScenicWidgets.TextField.Renderer do
   def row_top(%State{} = state, row),
     do: (row - 1) * State.line_height(state) + @multiline_row_y_offset
 
-  alias ScenicWidgets.TextField.{Annotations, Decorations}
+  alias ScenicWidgets.TextField.{Annotations, Decorations, RowButtons}
   alias ScenicWidgets.TextField.MatchingBrace
   alias ScenicWidgets.TextField.Wrapping
   require Logger
@@ -62,6 +62,7 @@ defmodule ScenicWidgets.TextField.Renderer do
     |> render_background(state)
     |> render_border(state)
     |> render_gutter_and_content(state)
+    |> RowButtons.render(state)
   end
 
   @doc """
@@ -137,7 +138,12 @@ defmodule ScenicWidgets.TextField.Renderer do
       |> update_content(old_state, new_state)
       |> update_gutter(old_state, new_state)
     end
+    |> put_row_buttons(old_state, new_state)
   end
+
+  # Whatever was drawn anew is over them otherwise. There are none in most fields.
+  defp put_row_buttons(graph, %State{buttons: nil}, %State{buttons: nil}), do: graph
+  defp put_row_buttons(graph, _old_state, new_state), do: RowButtons.render(graph, new_state)
 
   # The content area is rebuilt at most once an update, however many reasons
   # there are for it: each costs a screenful of primitives (10-25 ms), and

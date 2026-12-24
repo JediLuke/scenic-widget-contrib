@@ -160,6 +160,13 @@ defmodule ScenicWidgets.TextField do
 
   A click in it is the host's: `{:annotation_clicked, id, line}`.
 
+  ## Buttons over the rows
+
+  Buttons at the right of the view, over marked runs of rows
+  (`ScenicWidgets.TextField.RowButtons`): `button_source` publishes what is marked, or
+  is nil for none, and `button_styles` says how they look. A press on one is the
+  host's: `{:row_button, id, action, key}`.
+
   ## Linked scrolling
 
   With `scroll_link: true` the field sends its parent
@@ -214,7 +221,7 @@ defmodule ScenicWidgets.TextField do
   use Scenic.Component, has_children: false
   require Logger
 
-  alias ScenicWidgets.TextField.{Annotations, State, Renderer, Reducer}
+  alias ScenicWidgets.TextField.{Annotations, State, Renderer, Reducer, RowButtons}
   alias Scenic.Graph
 
   # How often a drag held past the view's edge scrolls on (QA B-115).
@@ -301,6 +308,7 @@ defmodule ScenicWidgets.TextField do
       state
       |> hydrate_decorations(data)
       |> hydrate_annotations()
+      |> hydrate_buttons()
       |> Renderer.prepare_display_cache()
 
     # A field created with its caret placed (a find bar re-created after a
@@ -330,6 +338,7 @@ defmodule ScenicWidgets.TextField do
     if state.highlight_source, do: Scenic.PubSub.subscribe(state.highlight_source)
     if state.decoration_source, do: Scenic.PubSub.subscribe(state.decoration_source)
     if state.annotation_source, do: Scenic.PubSub.subscribe(state.annotation_source)
+    if state.button_source, do: Scenic.PubSub.subscribe(state.button_source)
 
     # Request input for direct mode or store_backed mode
     # Only request keyboard input if editable - otherwise just register for mouse/scroll
@@ -386,6 +395,15 @@ defmodule ScenicWidgets.TextField do
     end
   end
 
+  defp hydrate_buttons(%State{button_source: nil} = state), do: state
+
+  defp hydrate_buttons(%State{} = state) do
+    case Scenic.PubSub.fetch(state.button_source) do
+      {:ok, payload} -> %{state | buttons: payload}
+      {:error, :not_found} -> state
+    end
+  end
+
   defp scroll_to_first_visible_line(%State{} = state, %{first_visible_line: line})
        when is_integer(line) do
     {row, _col} = Renderer.source_to_display_cursor(state, {line, 1})
@@ -398,7 +416,7 @@ defmodule ScenicWidgets.TextField do
   # ===== INPUT HANDLING (Phase 2) =====
 
   def handle_input(input, _context, scene) do
-    scene = hover_annotations(input, scene)
+    scene = input |> hover_annotations(scene) |> then(&hover_buttons(input, &1))
     state = scene.assigns.state
 
     # On a Mac the command key arrives as :meta. Rewriting it here, at the one
@@ -413,16 +431,36 @@ defmodule ScenicWidgets.TextField do
     # (e.g., buffer pane shouldn't receive input when search bar is open,
     #  read-only HyperCards shouldn't capture keyboard input)
     case input do
+      # Every field hears of every press, whatever was drawn over it there.
+      {:cursor_button, {_button, 1, _mods, at}} ->
+        if Enum.any?(state.covers, &in_rect?(&1, at)),
+          do: {:noreply, scene},
+          else: press(input, at, scene)
+
       # The host acts on these; it asked for the keyboard too.
       {:key, {key, _action, mods}} when state.host_keys != [] ->
         if {key, Enum.sort(mods)} in state.host_keys,
           do: {:noreply, scene},
           else: take_input(input, scene)
 
-      # What a note or a collapsed row stands for is the host's to show. A press on
-      # it is that and nothing else: the caret and the keyboard stay where they are.
-      {:cursor_button, {:btn_left, 1, _mods, coords}} when is_nil(state.gutter_menu) ->
+      _input ->
+        take_input(input, scene)
+    end
+  end
+
+  # What a button, a note or a collapsed row stands for is the host's to show. A press
+  # on it is that and nothing else: the caret and the keyboard stay where they are.
+  defp press(input, coords, scene) do
+    state = scene.assigns.state
+
+    case input do
+      {:cursor_button, {:btn_left, 1, _mods, _at}} when is_nil(state.gutter_menu) ->
         cond do
+          button = button_at(state, coords) ->
+            {action, key} = button
+            send_parent_event(scene, {:row_button, state.id, action, key})
+            {:noreply, scene}
+
           line = annotated_line_at(state, coords) ->
             send_parent_event(scene, {:annotation_clicked, state.id, line})
             {:noreply, scene}
@@ -439,6 +477,21 @@ defmodule ScenicWidgets.TextField do
         take_input(input, scene)
     end
   end
+
+  defp button_at(state, at),
+    do: if(not point_in_overlay?(state, at), do: RowButtons.at(state, at))
+
+  defp hover_buttons({:cursor_pos, at}, %{assigns: %{state: %{buttons: %{}}}} = scene) do
+    state = scene.assigns.state
+    busy? = state.text_drag == true or not is_nil(state.scrollbar_drag)
+    button = if not busy?, do: button_at(state, at)
+
+    if button == state.button_hover,
+      do: scene,
+      else: redraw(scene, state, %{state | button_hover: button})
+  end
+
+  defp hover_buttons(_input, scene), do: scene
 
   # The line whose note is at a point of the column, or nil elsewhere.
   defp annotated_line_at(state, {x, y}) do
@@ -699,12 +752,13 @@ defmodule ScenicWidgets.TextField do
     end
   end
 
-  defp point_in_overlay?(%State{overlay_open: %{x: x0, y: y0, width: w, height: h}}, {x, y}) do
-    x >= x0 and x <= x0 + w and y >= y0 and y <= y0 + h
-  end
+  defp point_in_overlay?(%State{overlay_open: %{} = rect}, at), do: in_rect?(rect, at)
 
   defp point_in_overlay?(%State{overlay_open: true}, _coords), do: true
   defp point_in_overlay?(_state, _coords), do: false
+
+  defp in_rect?(%{x: x0, y: y0, width: w, height: h}, {x, y}),
+    do: x >= x0 and x <= x0 + w and y >= y0 and y <= y0 + h
 
   # Scenic's requested positional input is transformed into this child scene's
   # local coordinate space. frame.pin belongs to the parent layout and must not
@@ -1276,10 +1330,12 @@ defmodule ScenicWidgets.TextField do
           :colors,
           :font,
           :overlay_open,
+          :covers,
           :gutter_menu_theme,
           :highlight_styles,
           :decoration_styles,
           :annotation_styles,
+          :button_styles,
           :scroll_link,
           :read_only,
           :host_keys,
@@ -1472,6 +1528,18 @@ defmodule ScenicWidgets.TextField do
       )
       when source != nil,
       do: put_annotations(scene, payload)
+
+  # What has buttons: ScenicWidgets.TextField.RowButtons, or nil. Something else may be
+  # under the pointer now.
+  def handle_info(
+        {{Scenic.PubSub, :data}, {source, payload, _ts}},
+        %{assigns: %{state: %State{button_source: source} = state}} = scene
+      )
+      when source != nil do
+    if payload == state.buttons,
+      do: {:noreply, scene},
+      else: {:noreply, redraw(scene, state, %{state | buttons: payload, button_hover: nil})}
+  end
 
   def handle_info({{Scenic.PubSub, :data}, {source, buf_state, _ts}}, scene) do
     if source == scene.assigns.state.source do
