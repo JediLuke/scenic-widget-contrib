@@ -725,7 +725,7 @@ defmodule ScenicWidgets.SearchPane.Renderizer do
   end
 
   defp render_header_widget(graph, %{id: :close} = w, %State{theme: theme} = state),
-    do: graph |> hover_row(w, state) |> PaneLook.cross(w, theme)
+    do: PaneLook.close(graph, w, state.hovered == :close, theme)
 
   # A scope row, drawn in the header now. Same shape as a body row — a
   # caret, a tick and a name — but it belongs to the settings section, so it

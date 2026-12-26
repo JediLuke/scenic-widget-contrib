@@ -43,6 +43,40 @@ defmodule ScenicWidgets.RowPaneTitledTest do
 
   defp press(state, part), do: Settings.press(state, State.hit_test(state, setting(state, part)))
 
+  # The fill of the box the close is lit with, and what its cross is drawn in.
+  defp close_drawn(state) do
+    %{x: x, y: y} = widget(state, :close)
+    all = Map.values(Renderer.render(state).primitives)
+
+    lit =
+      for %{module: Scenic.Primitive.RoundedRectangle, transforms: %{translate: {^x, ^y}}} = p <-
+            all,
+          do: p.styles.fill
+
+    {cx, cy} = middle(widget(state, :close))
+
+    cross =
+      for %{module: Scenic.Primitive.Line, data: {{x1, y1}, {x2, y2}}} = p <- all,
+          (x1 + x2) / 2 == cx and (y1 + y2) / 2 == cy,
+          uniq: true,
+          do: elem(p.styles.stroke, 1)
+
+    {lit, cross}
+  end
+
+  test "the close is lit as a menu's row is, with a title and without" do
+    for header <- [%{title: "PICK", close?: true}, %{title: nil, close?: true}] do
+      state = pane(titled([row(1)], header))
+      {lit, [plain]} = close_drawn(state)
+      assert lit == []
+
+      {[lit], [cross]} = close_drawn(Reducer.hover(state, middle(widget(state, :close))))
+      assert inspect(lit) =~ "1, 1, 200"
+      assert inspect(cross) =~ "255, 255, 255"
+      assert cross != plain
+    end
+  end
+
   defp texts(state) do
     for %{module: Scenic.Primitive.Text, data: text} <-
           Map.values(Renderer.render(state).primitives),

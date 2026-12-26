@@ -104,6 +104,17 @@ defmodule ScenicWidgets.PaneLook do
       Primitives.rrect(graph, {rect.w, rect.h, @radius}, fill: fill, translate: {rect.x, rect.y})
 
   @doc """
+  The close, in the colours of a menu's row while the pointer is on it. A pane's
+  `row_hover` will not do: on many a header it is the header's own colour.
+  """
+  def close(graph, rect, false, theme), do: cross(graph, rect, theme)
+
+  def close(graph, rect, true, theme) do
+    %{item_hover_bg: fill, item_hover_text_color: colour} = dropdown_theme(theme)
+    graph |> light(rect, fill) |> cross(rect, %{text: colour})
+  end
+
+  @doc """
   The close, drawn rather than typed: a text "×" cannot be made to line up in a
   box, and this one needs to be the size of the closes on the tabs.
   """

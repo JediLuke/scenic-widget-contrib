@@ -259,17 +259,8 @@ defmodule ScenicWidgets.RowPane.Renderer do
     |> PaneLook.gear(w, state.settings_open?, theme)
   end
 
-  defp render_widget(graph, %{id: :close} = w, %State{header: %{title: title}} = state)
-       when title != nil do
-    graph
-    |> then(
-      &if(state.hovered == :close,
-        do: PaneLook.light(&1, w, state.theme.button_background),
-        else: &1
-      )
-    )
-    |> PaneLook.cross(w, state.theme)
-  end
+  defp render_widget(graph, %{id: :close} = w, %State{} = state),
+    do: PaneLook.close(graph, w, state.hovered == :close, state.theme)
 
   defp render_widget(graph, %{id: {:line, _}, line: line} = w, %State{theme: theme} = state) do
     colour = tone(state, line.tone)
@@ -292,22 +283,6 @@ defmodule ScenicWidgets.RowPane.Renderer do
         g
       end
     end)
-  end
-
-  # Drawn, not typed: a character cannot be made to sit in the middle of a box.
-  defp render_widget(graph, %{id: :close} = w, %State{theme: theme} = state) do
-    {cx, cy, r} = {w.x + w.w / 2, w.y + w.h / 2, w.w / 4}
-
-    graph
-    |> then(&if(state.hovered == :close, do: box(&1, w, theme.row_hover), else: &1))
-    |> Primitives.line({{cx - r, cy - r}, {cx + r, cy + r}},
-      stroke: {1.8, theme.text},
-      cap: :round
-    )
-    |> Primitives.line({{cx + r, cy - r}, {cx - r, cy + r}},
-      stroke: {1.8, theme.text},
-      cap: :round
-    )
   end
 
   # A border, a name and a chevron: it opens something.
