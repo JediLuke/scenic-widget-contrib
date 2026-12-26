@@ -662,9 +662,11 @@ defmodule ScenicWidgets.TextField do
       {:codepoint, _} when state.overlay_open != false and state.overlay_open != nil ->
         {:noreply, scene}
 
-      # Keyboard input - only process if focused AND editable
-      {:key, _} when not state.focused or not state.editable ->
-        {:noreply, scene}
+      # Keyboard input - only process if focused AND editable. But the wheel turns
+      # whatever is under the pointer, and says nothing of Shift: that much of the
+      # keyboard is every field's to hear.
+      {:key, key} when not state.focused or not state.editable ->
+        {:noreply, assign(scene, state: State.hear_shift(state, key))}
 
       {:codepoint, _} when not state.focused or not state.editable ->
         {:noreply, scene}

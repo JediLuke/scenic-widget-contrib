@@ -857,6 +857,23 @@ defmodule ScenicWidgets.TextField.State do
 
   def forget_held_modifiers(%__MODULE__{} = state), do: state
 
+  @doc """
+  Whether Shift is down, from a key that is not this field's to act on. Any key
+  tells: a release that went to a dialog is made good by the next key there is.
+  """
+  def hear_shift(%__MODULE__{} = state, {key, action, _mods})
+      when key in [:key_leftshift, :key_rightshift],
+      do: put_shift(state, action != 0)
+
+  def hear_shift(%__MODULE__{} = state, {_key, _action, mods}),
+    do: put_shift(state, :shift in mods)
+
+  defp put_shift(%__MODULE__{scroll: %Widgex.Scroll.ScrollState{} = scroll} = state, held?),
+    do: %{state | scroll: Widgex.Scroll.ScrollReducer.set_shift_held(scroll, held?)}
+
+  # Not every field scrolls.
+  defp put_shift(%__MODULE__{scroll: nil} = state, _held?), do: state
+
   # ===== QUERY FUNCTIONS (PURE) =====
 
   @doc """
